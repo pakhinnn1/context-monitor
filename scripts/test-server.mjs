@@ -284,6 +284,12 @@ async function runMcpRootsTests() {
     if (mode === "ws2") {
       return { roots: [{ uri: pathToFileURL(ws2).href, name: "ws2" }] };
     }
+    if (mode === "race-ws1") {
+      mode = "ws2";
+      await client.sendRootsListChanged();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return { roots: [{ uri: pathToFileURL(ws1).href, name: "ws1" }] };
+    }
     await new Promise((resolve) => {
       const t = setTimeout(resolve, 450);
       t.unref?.();
@@ -339,8 +345,26 @@ async function runMcpRootsTests() {
       "timeout must not be cached",
     );
 
+    // (d) Concurrent notifications/roots/list_changed during listRoots must not cache stale roots
+    mode = "race-ws1";
+    await client.sendRootsListChanged();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    await client.callTool({ name: "get_context_snapshot", arguments: {} });
+    const countAfterRace1 = listRootsCallCount;
+    const rRace2 = await client.callTool({ name: "get_context_snapshot", arguments: {} });
+    assert.equal(
+      listRootsCallCount,
+      countAfterRace1 + 1,
+      "stale roots from superseded listRoots must not be cached",
+    );
+    assert.deepEqual(rRace2.structuredContent.inventory.workspace, {
+      path: realWs2,
+      source: "mcp_roots",
+    });
+
     console.log(
-      "Verified MCP roots/list resolution, listChanged caching/invalidation, and 250ms timeout fallback!",
+      "Verified MCP roots/list resolution, listChanged caching/invalidation, 250ms timeout fallback, and concurrent list_changed epoch guard!",
     );
   } finally {
     await client.close();
@@ -415,7 +439,7 @@ async function runPreferencesAndFleetServerTests() {
     null,
   );
 
-  const connectWithArgs = async (args) => {
+  const connectWithArgs = async (args, { capabilities, onListRoots } = {}) => {
     const transport = new StdioClientTransport({
       command: "node",
       args,
@@ -426,7 +450,13 @@ async function runPreferencesAndFleetServerTests() {
         ANTIGRAVITY_CSRF_TOKEN: "",
       },
     });
-    const client = new Client({ name: "context-monitor-prefs-test", version: "0.2.0" });
+    const client = new Client(
+      { name: "context-monitor-prefs-test", version: "0.2.0" },
+      capabilities ? { capabilities } : undefined,
+    );
+    if (onListRoots) {
+      client.setRequestHandler(ListRootsRequestSchema, onListRoots);
+    }
     await client.connect(transport);
     return client;
   };
@@ -522,8 +552,58 @@ async function runPreferencesAndFleetServerTests() {
       await c3.close();
     }
 
+    // 4. Concurrent set_context_preferences during get_context_snapshot / open_context_monitor
+    // must echo the prefsAtStart snapshot instead of mixing pre-change data with post-change prefs
+    let triggerPrefsRace = false;
+    let c4Ref = null;
+    const c4 = await connectWithArgs([serverEntry, `--data-dir=${dataDir}`], {
+      capabilities: { roots: { listChanged: false } },
+      onListRoots: async () => {
+        if (triggerPrefsRace && c4Ref) {
+          triggerPrefsRace = false;
+          await c4Ref.callTool({
+            name: "set_context_preferences",
+            arguments: { workspacePath: wsDir, includeSubagents: true },
+          });
+        }
+        return { roots: [] };
+      },
+    });
+    c4Ref = c4;
+    try {
+      await c4.callTool({
+        name: "set_context_preferences",
+        arguments: { workspacePath: null, includeSubagents: false },
+      });
+      triggerPrefsRace = true;
+      const raceSnap = await c4.callTool({ name: "get_context_snapshot", arguments: {} });
+      assert.equal(raceSnap.structuredContent.conversations.length, 1);
+      assert.equal(raceSnap.structuredContent.inventory.workspace.source, "none");
+      assert.deepEqual(raceSnap.structuredContent.preferences, {
+        workspacePath: null,
+        includeSubagents: false,
+        persisted: true,
+      });
+
+      await c4.callTool({
+        name: "set_context_preferences",
+        arguments: { workspacePath: null, includeSubagents: false },
+      });
+      triggerPrefsRace = true;
+      const raceOpen = await c4.callTool({ name: "open_context_monitor", arguments: {} });
+      assert.equal(raceOpen.structuredContent.conversations.length, 1);
+      assert.equal(raceOpen.structuredContent.inventory.workspace.source, "none");
+      assert.deepEqual(raceOpen.structuredContent.preferences, {
+        workspacePath: null,
+        includeSubagents: false,
+        persisted: true,
+      });
+    } finally {
+      await c4.close();
+    }
+
     console.log(
-      "Verified preferences persistence across restart, fleet list_conversations, and unexpanded ${PLUGIN_DATA} fallback!",
+      "Verified preferences persistence across restart, fleet list_conversations, unexpanded ${PLUGIN_DATA} fallback, and concurrent preference snapshot parity!",
     );
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });

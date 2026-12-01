@@ -1,8 +1,13 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { TrajectoryData } from "../../contracts.ts";
 import { formatTrajectoryReadout } from "../charts.ts";
 import { TrajectoryChart } from "./TrajectoryChart.tsx";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 describe("TrajectoryChart markup, ARIA slider, and scrubbing state", () => {
   it("renders empty and single-point fallback states without SVG or slider", () => {
@@ -139,5 +144,201 @@ describe("TrajectoryChart markup, ARIA slider, and scrubbing state", () => {
     expect(scrubHtml).toContain('data-slot="traj-active-dot" data-active="true"');
     expect(scrubHtml).toContain("left:33.33%;top:40.00%");
     expect(scrubHtml).toContain("left:33.33%;top:22.00%");
+  });
+});
+
+function makeSampleTrajectory(pointsCount: 3 | 4): TrajectoryData {
+  const basePoints: TrajectoryData["points"] = [
+    {
+      turn: 1,
+      stepIndex: 0,
+      activeTokens: 20_000,
+      inputTokens: 20_000,
+      cacheReadTokens: 0,
+      outputTokens: 100,
+      kind: "turn",
+      createdAt: null,
+    },
+    {
+      turn: 2,
+      stepIndex: 1,
+      activeTokens: 120_000,
+      inputTokens: 40_000,
+      cacheReadTokens: 80_000,
+      outputTokens: 200,
+      kind: "turn",
+      createdAt: null,
+    },
+    {
+      turn: 3,
+      stepIndex: 2,
+      activeTokens: 220_000,
+      inputTokens: 60_000,
+      cacheReadTokens: 160_000,
+      outputTokens: 300,
+      kind: "turn",
+      createdAt: null,
+    },
+  ];
+  if (pointsCount === 4) {
+    basePoints.push({
+      turn: 4,
+      stepIndex: 3,
+      activeTokens: 320_000,
+      inputTokens: 80_000,
+      cacheReadTokens: 240_000,
+      outputTokens: 400,
+      kind: "turn",
+      createdAt: null,
+    });
+  }
+  return {
+    points: basePoints,
+    totalTurnCount: pointsCount,
+    checkpointCount: 0,
+    isBounded: false,
+  };
+}
+
+describe("TrajectoryChart interactive scrubber lifecycle (Rank 5)", () => {
+  let container: HTMLDivElement;
+  let root: Root | null = null;
+
+  beforeEach(() => {
+    document.body.innerHTML = "";
+    container = document.createElement("div");
+    document.body.appendChild(container);
+  });
+
+  afterEach(async () => {
+    if (root) {
+      await act(async () => {
+        root?.unmount();
+      });
+      root = null;
+    }
+    document.body.innerHTML = "";
+  });
+
+  it("notifies onScrubActiveChange(false) on unmount while scrubbing", async () => {
+    const trajA = makeSampleTrajectory(4);
+    const onScrub = vi.fn();
+
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(
+        <TrajectoryChart
+          conversationId="conv-a"
+          trajectory={trajA}
+          contextWindow={1_000_000}
+          onScrubActiveChange={onScrub}
+        />,
+      );
+    });
+
+    const scrubber = container.querySelector('[data-slot="traj-scrubber"]') as HTMLDivElement;
+    await act(async () => {
+      scrubber.dispatchEvent(new FocusEvent("focus", { bubbles: true }));
+      scrubber.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+    });
+
+    expect(onScrub).toHaveBeenCalledWith(true);
+    expect(
+      container.querySelector('[data-slot="traj-readout"]')?.getAttribute("data-scrubbing"),
+    ).toBe("true");
+
+    onScrub.mockClear();
+    await act(async () => {
+      root?.unmount();
+    });
+    root = null;
+
+    expect(onScrub).toHaveBeenCalledWith(false);
+  });
+
+  it("resets scrubIdx and keyScrubbing when conversationId or trajectory changes", async () => {
+    const trajA = makeSampleTrajectory(4);
+    const trajB = makeSampleTrajectory(3);
+    const onScrub = vi.fn();
+
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(
+        <TrajectoryChart
+          conversationId="conv-a"
+          trajectory={trajA}
+          contextWindow={1_000_000}
+          onScrubActiveChange={onScrub}
+        />,
+      );
+    });
+
+    const scrubber = container.querySelector('[data-slot="traj-scrubber"]') as HTMLDivElement;
+    await act(async () => {
+      scrubber.dispatchEvent(new FocusEvent("focus", { bubbles: true }));
+      scrubber.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+    });
+
+    expect(
+      container.querySelector('[data-slot="traj-readout"]')?.getAttribute("data-scrubbing"),
+    ).toBe("true");
+    expect(scrubber.getAttribute("aria-valuenow")).toBe("3");
+
+    onScrub.mockClear();
+    await act(async () => {
+      root?.render(
+        <TrajectoryChart
+          conversationId="conv-b"
+          trajectory={trajB}
+          contextWindow={1_000_000}
+          onScrubActiveChange={onScrub}
+        />,
+      );
+    });
+
+    expect(
+      container.querySelector('[data-slot="traj-readout"]')?.getAttribute("data-scrubbing"),
+    ).toBe("false");
+    expect(
+      container.querySelector('[data-slot="traj-scrubber"]')?.getAttribute("aria-valuenow"),
+    ).toBe("3");
+    expect(container.querySelector('[data-slot="traj-readout"]')?.textContent).toBe(
+      formatTrajectoryReadout(trajB.points[2]),
+    );
+    expect(onScrub).toHaveBeenCalledWith(false);
+
+    // Also reset when conversationId is omitted and only trajectory changes
+    await act(async () => {
+      root?.render(
+        <TrajectoryChart
+          trajectory={trajA}
+          contextWindow={1_000_000}
+          onScrubActiveChange={onScrub}
+        />,
+      );
+    });
+    const scrubberNoId = container.querySelector('[data-slot="traj-scrubber"]') as HTMLDivElement;
+    await act(async () => {
+      scrubberNoId.dispatchEvent(new FocusEvent("focus", { bubbles: true }));
+      scrubberNoId.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+    });
+    expect(
+      container.querySelector('[data-slot="traj-readout"]')?.getAttribute("data-scrubbing"),
+    ).toBe("true");
+
+    onScrub.mockClear();
+    await act(async () => {
+      root?.render(
+        <TrajectoryChart
+          trajectory={trajB}
+          contextWindow={1_000_000}
+          onScrubActiveChange={onScrub}
+        />,
+      );
+    });
+    expect(
+      container.querySelector('[data-slot="traj-readout"]')?.getAttribute("data-scrubbing"),
+    ).toBe("false");
+    expect(onScrub).toHaveBeenCalledWith(false);
   });
 });

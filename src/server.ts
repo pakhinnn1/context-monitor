@@ -92,6 +92,7 @@ export function createContextMonitorServer(
   const geminiHome = options.geminiHome;
 
   let cachedMcpRoots: readonly string[] | null = null;
+  let mcpRootsEpoch = 0;
   let currentPreferences = loadPreferences(dataDir);
 
   const getPreferencesPayload = (): PreferencesPayload => ({
@@ -121,12 +122,13 @@ export function createContextMonitorServer(
       return cachedMcpRoots;
     }
 
+    const epochAtStart = mcpRootsEpoch;
     try {
       const result = await server.server.listRoots(undefined, { timeout: 250 });
       const uris = Array.isArray(result?.roots)
         ? result.roots.map((r) => r?.uri).filter((u): u is string => typeof u === "string")
         : [];
-      if (uris.length > 0 && rootsCap.listChanged === true) {
+      if (uris.length > 0 && rootsCap.listChanged === true && mcpRootsEpoch === epochAtStart) {
         cachedMcpRoots = uris;
       }
       return uris;
@@ -136,6 +138,7 @@ export function createContextMonitorServer(
   };
 
   server.server.setNotificationHandler(RootsListChangedNotificationSchema, () => {
+    mcpRootsEpoch += 1;
     cachedMcpRoots = null;
   });
 
@@ -217,18 +220,19 @@ export function createContextMonitorServer(
       },
     },
     async (args: z.infer<typeof openContextInputSchema>) => {
+      const prefsAtStart = getPreferencesPayload();
       const mcpRootsPromise = resolveMcpRoots(args);
-      const includeSubagents = args?.includeSubagents ?? currentPreferences.includeSubagents;
+      const includeSubagents = args?.includeSubagents ?? prefsAtStart.includeSubagents;
       const snapshot = await getContextSnapshot({
         conversationId: args?.conversationId,
         workspacePath: args?.workspacePath,
-        savedWorkspacePath: currentPreferences.workspacePath,
+        savedWorkspacePath: prefsAtStart.workspacePath,
         includeSubagents,
         includeDetails: false,
         mcpRoots: mcpRootsPromise,
         geminiHome,
       });
-      snapshot.preferences = getPreferencesPayload();
+      snapshot.preferences = prefsAtStart;
       return {
         content: [
           {
@@ -268,19 +272,20 @@ export function createContextMonitorServer(
       },
     },
     async (args: z.infer<typeof getSnapshotInputSchema>) => {
+      const prefsAtStart = getPreferencesPayload();
       const mcpRootsPromise = resolveMcpRoots(args);
-      const includeSubagents = args?.includeSubagents ?? currentPreferences.includeSubagents;
+      const includeSubagents = args?.includeSubagents ?? prefsAtStart.includeSubagents;
       const snapshot = await getContextSnapshot({
         conversationId: args?.conversationId,
         workspacePath: args?.workspacePath,
-        savedWorkspacePath: currentPreferences.workspacePath,
+        savedWorkspacePath: prefsAtStart.workspacePath,
         includeSubagents,
         limit: args?.limit,
         includeDetails: true,
         mcpRoots: mcpRootsPromise,
         geminiHome,
       });
-      snapshot.preferences = getPreferencesPayload();
+      snapshot.preferences = prefsAtStart;
       return {
         content: [
           {

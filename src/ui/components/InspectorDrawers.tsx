@@ -155,6 +155,7 @@ export function InspectorDrawers({
         >
           {current.trajectory ? (
             <TrajectoryChart
+              conversationId={current.conversationId}
               trajectory={current.trajectory}
               contextWindow={model?.contextWindow}
               onScrubActiveChange={onScrubActiveChange}
