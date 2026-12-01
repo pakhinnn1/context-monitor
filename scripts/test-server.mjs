@@ -373,7 +373,7 @@ async function runPreferencesAndFleetServerTests() {
     }),
   );
 
-  const writeThread = (cid, rows, mtimeMs, title = null) => {
+  const writeThread = (cid, rows, mtimeMs, title = "") => {
     const logs = path.join(brainDir, cid, ".system_generated", "logs");
     fs.mkdirSync(logs, { recursive: true });
     const tp = path.join(logs, "transcript.jsonl");

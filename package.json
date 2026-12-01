@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
-    "test": "npm run build && node --test scripts/test-analyzer.mjs scripts/test-tooling.mjs && node scripts/test-server.mjs",
+    "test": "npm run build && node --test scripts/test-analyzer.mjs scripts/test-tooling.mjs && vp test run && node scripts/test-server.mjs",
     "check:identity": "node scripts/check-identity.mjs",
     "check:privacy": "node scripts/check-privacy.mjs",
     "gh": "node scripts/gh.mjs",
@@ -16,13 +16,25 @@
     "prepare": "vp config"
   },
   "dependencies": {
+    "@base-ui/react": "^1.0.0",
     "@modelcontextprotocol/ext-apps": "^2.0.4",
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "interestfor": "^1.0.14",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "lucide-react": "^0.511.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "tailwind-merge": "^3.3.0",
     "zod": "^4.2.0"
   },
   "devDependencies": {
+    "@tailwindcss/vite": "^4.1.8",
+    "@types/node": "^22.13.0",
+    "@types/react": "^19.2.2",
+    "@types/react-dom": "^19.2.2",
     "esbuild": "^0.28.2",
+    "tailwindcss": "^4.1.8",
+    "typescript": "^5.9.3",
     "vite-plus": "1.8.0"
   },
   "overrides": {

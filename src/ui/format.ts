@@ -1,4 +1,11 @@
-export function formatTokens(n) {
+import type {
+  ContextSnapshot,
+  KnownWorkspace,
+  ServiceStatus,
+  SkillsByScope,
+} from "../contracts.ts";
+
+export function formatTokens(n: number | null | undefined): string {
   if (n === null || n === undefined || Number.isNaN(n)) return "—";
   const val = Number(n);
   if (val >= 1_000_000) {
@@ -12,17 +19,17 @@ export function formatTokens(n) {
   return String(Math.round(val));
 }
 
-export function formatExactNumber(n) {
+export function formatExactNumber(n: number | null | undefined): string {
   if (n === null || n === undefined || Number.isNaN(n)) return "—";
   return Number(n).toLocaleString("en-US");
 }
 
-export function formatPercent(pct, digits = 1) {
+export function formatPercent(pct: number | null | undefined, digits = 1): string {
   if (pct === null || pct === undefined || Number.isNaN(pct)) return "—";
   return `${Number(pct).toFixed(digits)}%`;
 }
 
-export function formatRelativeTime(iso) {
+export function formatRelativeTime(iso: string | null | undefined): string {
   if (!iso) return "";
   const ms = Date.now() - Date.parse(iso);
   if (Number.isNaN(ms)) return "";
@@ -36,39 +43,33 @@ export function formatRelativeTime(iso) {
   return `${days}d ago`;
 }
 
-export function escapeHtml(str) {
-  return String(str ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
-export function formatSkillsScope(byScope) {
+export function formatSkillsScope(byScope: SkillsByScope | null | undefined): string {
   if (!byScope) return "";
   const base = `${byScope.plugin} plugin, ${byScope.global} global, ${byScope.builtin} builtin`;
   return byScope.workspace > 0 ? `${base}, ${byScope.workspace} workspace` : base;
 }
 
-export function shortenPath(fullPath) {
+export function shortenPath(fullPath: string | null | undefined): string {
   if (!fullPath || typeof fullPath !== "string") return "";
   const parts = fullPath.split("/").filter(Boolean);
   if (parts.length <= 2) return fullPath;
   return `…/${parts.slice(-2).join("/")}`;
 }
 
-export function formatWorkspaceLabel(wsPath, knownWorkspaces = []) {
+export function formatWorkspaceLabel(
+  wsPath: string | null | undefined,
+  knownWorkspaces: readonly KnownWorkspace[] = [],
+): string {
   if (!wsPath) return "Auto";
   const match = Array.isArray(knownWorkspaces)
     ? knownWorkspaces.find((w) => w.path === wsPath)
-    : null;
+    : undefined;
   if (match?.name) return match.name;
   const parts = wsPath.split("/").filter(Boolean);
   return parts[parts.length - 1] || wsPath;
 }
 
-export function formatServiceStatus(serviceStatus) {
+export function formatServiceStatus(serviceStatus: ServiceStatus | null | undefined): string {
   if (!serviceStatus) return "—";
   if (serviceStatus.reachable) {
     return serviceStatus.reason === "partial"
@@ -78,7 +79,7 @@ export function formatServiceStatus(serviceStatus) {
   return `Offline (${serviceStatus.reason || "unavailable"})`;
 }
 
-export function formatAttachedContextSummary(snapshot) {
+export function formatAttachedContextSummary(snapshot: ContextSnapshot | null | undefined): string {
   const cur = snapshot?.current;
   if (!cur || !cur.hasUsageData) return "";
 

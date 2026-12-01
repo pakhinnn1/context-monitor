@@ -49,19 +49,22 @@ export function assertVersionParity(rootDir) {
     );
   }
 
-  const serverSrc = fs.readFileSync(path.join(rootDir, "src", "server.mjs"), "utf8");
+  const serverSrc = fs.readFileSync(path.join(rootDir, "src", "server.ts"), "utf8");
   const serverMatches = collectMatches(serverSrc, /new\s+McpServer\([\s\S]*?version:\s*"([^"]+)"/g);
   if (serverMatches.length !== 1 || serverMatches[0] !== version) {
     throw new Error(
-      `src/server.mjs version mismatch: matches=${JSON.stringify(serverMatches)}, expected=${version}`,
+      `src/server.ts version mismatch: matches=${JSON.stringify(serverMatches)}, expected=${version}`,
     );
   }
 
-  const mainJsSrc = fs.readFileSync(path.join(rootDir, "src", "ui", "main.js"), "utf8");
-  const mainJsMatches = collectMatches(mainJsSrc, /new\s+App\(\{[^}]*version:\s*"([^"]+)"/g);
-  if (mainJsMatches.length !== 1 || mainJsMatches[0] !== version) {
+  const appTsxSrc = fs.readFileSync(path.join(rootDir, "src", "ui", "App.tsx"), "utf8");
+  const appTsxMatches = collectMatches(
+    appTsxSrc,
+    /useApp\(\{[\s\S]*?appInfo:\s*\{[^}]*version:\s*"([^"]+)"/g,
+  );
+  if (appTsxMatches.length !== 1 || appTsxMatches[0] !== version) {
     throw new Error(
-      `src/ui/main.js version mismatch: matches=${JSON.stringify(mainJsMatches)}, expected=${version}`,
+      `src/ui/App.tsx version mismatch: matches=${JSON.stringify(appTsxMatches)}, expected=${version}`,
     );
   }
 

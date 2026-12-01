@@ -2,8 +2,98 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import {
+  SCHEMA_VERSION,
+  type AnalyzerPaths,
+  type ArtifactItem,
+  type ArtifactsSummary,
+  type ContextSegment,
+  type ContextSnapshot,
+  type ConversationDetail,
+  type ConversationFilter,
+  type ConversationKind,
+  type ConversationListResponse,
+  type ConversationSort,
+  type ConversationSummary,
+  type KnownWorkspace,
+  type ListKindFilter,
+  type LocalInventory,
+  type McpServerInventoryEntry,
+  type ModelInfo,
+  type RuleItem,
+  type ServiceStatus,
+  type SkillItem,
+  type TopToolEntry,
+  type TrajectoryData,
+  type TrajectoryPoint,
+  type TrajectoryPointKind,
+  type WorkspaceResolution,
+} from "./contracts.ts";
 
-const MODEL_CATALOG = [
+interface ModelCatalogEntry {
+  prefix: string;
+  label: string;
+  limit: number | null;
+  source: string;
+  verified: boolean;
+}
+
+interface ServiceConversationInfo {
+  title: string | null;
+  runState: string | null;
+  updateTime: string | null;
+  projectId: string | null;
+  parentConversationId: string | null;
+  rootConversationId: string | null;
+}
+
+interface RawToolCall {
+  name?: string;
+  [key: string]: unknown;
+}
+
+export interface RawTranscriptRow {
+  type?: string;
+  content?: string;
+  thinking?: string;
+  model?: string;
+  input_tokens?: number;
+  cache_read_tokens?: number;
+  output_tokens?: number;
+  step_index?: number;
+  created_at?: string;
+  tool_calls?: RawToolCall[];
+  [key: string]: unknown;
+}
+
+interface PlannerTurn {
+  rowIndex: number;
+  turn: number;
+  row: RawTranscriptRow;
+  inputTokens: number;
+  cacheReadTokens: number;
+  activeTokens: number;
+  outputTokens: number;
+}
+
+interface CachedSummaryBase {
+  requestTitle: string | null;
+  modelId: string | null;
+  modelName: string;
+  activeTokens: number;
+  contextWindow: number | null;
+  usedPercent: number | null;
+  turnCount: number;
+  checkpointCount: number;
+  lastUpdated: string;
+}
+
+interface SummaryCacheEntry {
+  mtimeMs: number;
+  base: CachedSummaryBase;
+}
+
+const MODEL_CATALOG: readonly ModelCatalogEntry[] = [
   {
     prefix: "gemini-4-neon",
     label: "Gemini 4 Neon",
@@ -97,15 +187,21 @@ const MODEL_CATALOG = [
   },
 ];
 
-const WORKSPACE_CUSTOMIZATION_DIRS = [".agents", ".agent", "_agents", "_agent"];
+const WORKSPACE_CUSTOMIZATION_DIRS = [".agents", ".agent", "_agents", "_agent"] as const;
 const PER_FILE_RULE_BYTE_CAP = 24_000;
 const SKILL_HEAD_READ_BYTES = 4096;
 const TRAJECTORY_ACTIVE_EPOCH_CAP = 120;
 
 // Lightweight mtime cache for parsed conversation summaries, keyed by resolved transcriptPath
-const summaryCache = new Map();
+const summaryCache = new Map<string, SummaryCacheEntry>();
 
-export function resolvePaths({ geminiHome } = {}) {
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+export function resolvePaths({ geminiHome }: { geminiHome?: string } = {}): AnalyzerPaths {
   const resolvedGeminiHome =
     geminiHome || process.env.CONTEXT_MONITOR_GEMINI_HOME || path.join(os.homedir(), ".gemini");
   const antigravityDir = path.join(resolvedGeminiHome, "antigravity");
@@ -123,7 +219,7 @@ export function resolvePaths({ geminiHome } = {}) {
   };
 }
 
-export function isSafeSingleSegment(id) {
+export function isSafeSingleSegment(id: unknown): id is string {
   if (typeof id !== "string" || id.length === 0 || id === ".") return false;
   if (id.includes("..") || id.includes("/") || id.includes("\\") || id.includes("\0")) {
     return false;
@@ -131,14 +227,14 @@ export function isSafeSingleSegment(id) {
   return true;
 }
 
-export function validateWorkspaceDir(candidatePath) {
+export function validateWorkspaceDir(candidatePath: unknown): string | null {
   if (typeof candidatePath !== "string" || !candidatePath.trim()) return null;
   try {
     const real = fs.realpathSync(candidatePath.trim());
     const st = fs.statSync(real);
     if (!st.isDirectory()) return null;
 
-    let realHome;
+    let realHome: string;
     try {
       realHome = fs.realpathSync(os.homedir());
     } catch {
@@ -152,7 +248,7 @@ export function validateWorkspaceDir(candidatePath) {
   }
 }
 
-export function resolveModelInfo(modelId) {
+export function resolveModelInfo(modelId: string | null | undefined): ModelInfo {
   if (!modelId || typeof modelId !== "string") {
     return {
       id: null,
@@ -191,7 +287,7 @@ export function resolveModelInfo(modelId) {
   };
 }
 
-function unescapePbtxtString(raw) {
+function unescapePbtxtString(raw: string): string {
   return raw
     .replace(/\\"/g, '"')
     .replace(/\\n/g, " ")
@@ -200,7 +296,10 @@ function unescapePbtxtString(raw) {
     .trim();
 }
 
-function readAnnotationInfo(conversationId, paths = resolvePaths()) {
+function readAnnotationInfo(
+  conversationId: string,
+  paths: AnalyzerPaths = resolvePaths(),
+): { exists: boolean; title: string | null } {
   if (!isSafeSingleSegment(conversationId)) {
     return { exists: false, title: null };
   }
@@ -208,24 +307,27 @@ function readAnnotationInfo(conversationId, paths = resolvePaths()) {
   try {
     const text = fs.readFileSync(filePath, "utf8");
     const m = text.match(/title:\s*"((?:[^"\\]|\\.)*)"/);
-    const cleaned = m && m[1] ? unescapePbtxtString(m[1]) : "";
+    const cleaned = m?.[1] ? unescapePbtxtString(m[1]) : "";
     return { exists: true, title: cleaned || null };
   } catch {
     return { exists: false, title: null };
   }
 }
 
-function classifyConversationKind(hasAnnotation, serviceInfo) {
+function classifyConversationKind(
+  hasAnnotation: boolean,
+  serviceInfo: ServiceConversationInfo | undefined,
+): ConversationKind {
   if (serviceInfo?.parentConversationId) return "subagent";
   if (hasAnnotation || Boolean(serviceInfo)) return "interactive";
   return "background";
 }
 
-function extractRequestSnippet(content) {
+function extractRequestSnippet(content: unknown): string | null {
   if (!content || typeof content !== "string") return null;
   let body = content;
   const tagMatch = content.match(/<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/i);
-  if (tagMatch) {
+  if (tagMatch?.[1] !== undefined) {
     body = tagMatch[1];
   } else {
     body = body.replace(/^<USER_REQUEST>\s*/i, "").replace(/<\/USER_REQUEST>$/i, "");
@@ -239,7 +341,9 @@ function extractRequestSnippet(content) {
   return normalized.length > 240 ? `${normalized.slice(0, 239)}…` : normalized;
 }
 
-export async function fetchConversationServiceTitles(maxCount = 200) {
+export async function fetchConversationServiceTitles(
+  maxCount = 200,
+): Promise<{ map: Map<string, ServiceConversationInfo>; status: ServiceStatus }> {
   const lsAddress = process.env.ANTIGRAVITY_LS_ADDRESS;
   const csrfToken = process.env.ANTIGRAVITY_CSRF_TOKEN;
   if (!lsAddress || !csrfToken) {
@@ -250,7 +354,7 @@ export async function fetchConversationServiceTitles(maxCount = 200) {
   }
 
   const targetCount = Math.max(1, Math.min(200, Number(maxCount) || 200));
-  const map = new Map();
+  const map = new Map<string, ServiceConversationInfo>();
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 350);
   let page1Succeeded = false;
@@ -258,7 +362,7 @@ export async function fetchConversationServiceTitles(maxCount = 200) {
 
   try {
     for (let page = 0; page < 2 && map.size < targetCount; page += 1) {
-      const body = {
+      const body: { pageSize: number; includeArchived: boolean; pageToken?: string } = {
         pageSize: Math.min(100, targetCount - map.size),
         includeArchived: false,
       };
@@ -287,22 +391,33 @@ export async function fetchConversationServiceTitles(maxCount = 200) {
             };
       }
 
-      const data = await res.json();
-      for (const conv of data.conversations || []) {
-        if (!conv?.id) continue;
-        const title = conv.annotations?.title?.trim() || conv.state?.summary?.trim() || null;
+      const data = asRecord(await res.json());
+      const conversations = Array.isArray(data?.conversations) ? data.conversations : [];
+      for (const rawConv of conversations) {
+        const conv = asRecord(rawConv);
+        if (!conv || typeof conv.id !== "string" || !conv.id) continue;
+        const annotations = asRecord(conv.annotations);
+        const state = asRecord(conv.state);
+        const metadata = asRecord(conv.metadata);
+        const annTitle = typeof annotations?.title === "string" ? annotations.title.trim() : "";
+        const sumTitle = typeof state?.summary === "string" ? state.summary.trim() : "";
+        const title = annTitle || sumTitle || null;
         map.set(conv.id, {
           title,
-          runState: conv.state?.runState || null,
-          updateTime: conv.state?.updateTime || null,
-          projectId: conv.metadata?.projectId || null,
-          parentConversationId: conv.metadata?.parentConversationId || null,
-          rootConversationId: conv.metadata?.rootConversationId || null,
+          runState: typeof state?.runState === "string" ? state.runState : null,
+          updateTime: typeof state?.updateTime === "string" ? state.updateTime : null,
+          projectId: typeof metadata?.projectId === "string" ? metadata.projectId : null,
+          parentConversationId:
+            typeof metadata?.parentConversationId === "string"
+              ? metadata.parentConversationId
+              : null,
+          rootConversationId:
+            typeof metadata?.rootConversationId === "string" ? metadata.rootConversationId : null,
         });
       }
 
       page1Succeeded = true;
-      pageToken = typeof data.nextPageToken === "string" ? data.nextPageToken : "";
+      pageToken = typeof data?.nextPageToken === "string" ? data.nextPageToken : "";
       if (!pageToken) break;
     }
 
@@ -322,13 +437,15 @@ export async function fetchConversationServiceTitles(maxCount = 200) {
   }
 }
 
-function parseJsonlFile(filePath) {
+function parseJsonlFile(filePath: string): RawTranscriptRow[] {
   const text = fs.readFileSync(filePath, "utf8");
-  const rows = [];
+  const rows: RawTranscriptRow[] = [];
   for (const line of text.split("\n")) {
     if (!line.trim()) continue;
     try {
-      rows.push(JSON.parse(line));
+      const parsed: unknown = JSON.parse(line);
+      const record = asRecord(parsed);
+      if (record) rows.push(record as RawTranscriptRow);
     } catch {
       // Skip partial trailing line if currently being written
     }
@@ -336,7 +453,7 @@ function parseJsonlFile(filePath) {
   return rows;
 }
 
-function serializedToolCallChars(call) {
+function serializedToolCallChars(call: unknown): number {
   try {
     return JSON.stringify(call).length;
   } catch {
@@ -344,14 +461,14 @@ function serializedToolCallChars(call) {
   }
 }
 
-function estimateAgentTextChars(row) {
+function estimateAgentTextChars(row: RawTranscriptRow): number {
   let chars = 0;
   if (typeof row.content === "string") chars += row.content.length;
   if (typeof row.thinking === "string") chars += row.thinking.length;
   return chars;
 }
 
-function estimateToolCallsChars(row) {
+function estimateToolCallsChars(row: RawTranscriptRow): number {
   if (!Array.isArray(row.tool_calls) || row.tool_calls.length === 0) return 0;
   let chars = 0;
   for (const call of row.tool_calls) {
@@ -360,18 +477,22 @@ function estimateToolCallsChars(row) {
   return chars;
 }
 
-function estimateRowChars(row) {
+function estimateRowChars(row: RawTranscriptRow): number {
   return estimateAgentTextChars(row) + estimateToolCallsChars(row);
 }
 
-function allocateProportionally(total, weights) {
-  const entries = Object.entries(weights).filter(([, w]) => w > 0);
+function allocateProportionally<K extends string>(
+  total: number,
+  weights: Record<K, number>,
+): Record<K, number> {
+  const keys = Object.keys(weights) as K[];
+  const result = Object.fromEntries(keys.map((k) => [k, 0])) as Record<K, number>;
+  const entries = keys.filter((k) => weights[k] > 0).map((k) => [k, weights[k]] as const);
   if (total <= 0 || entries.length === 0) {
-    return Object.fromEntries(Object.keys(weights).map((k) => [k, 0]));
+    return result;
   }
   const weightSum = entries.reduce((acc, [, w]) => acc + w, 0);
-  const result = Object.fromEntries(Object.keys(weights).map((k) => [k, 0]));
-  const remainders = [];
+  const remainders: { key: K; frac: number }[] = [];
   let assigned = 0;
 
   for (const [key, w] of entries) {
@@ -385,20 +506,27 @@ function allocateProportionally(total, weights) {
   const leftover = total - assigned;
   remainders.sort((a, b) => b.frac - a.frac);
   for (let i = 0; i < leftover && i < remainders.length; i += 1) {
-    result[remainders[i].key] += 1;
+    const rem = remainders[i];
+    if (rem) {
+      result[rem.key] += 1;
+    }
   }
   return result;
 }
 
-function allocatePercentageTenths(items, totalTenths) {
-  const result = Object.fromEntries(items.map((item) => [item.key, 0]));
+function allocatePercentageTenths<K extends string>(
+  items: readonly { key: K; rawTenths: number }[],
+  totalTenths: number,
+): Record<K, number> {
+  const result = Object.fromEntries(items.map((item) => [item.key, 0])) as Record<K, number>;
   const positive = items.filter((item) => item.rawTenths > 0);
   if (totalTenths <= 0 || positive.length === 0) return result;
 
-  const remainders = [];
+  const remainders: { key: K; frac: number; rawTenths: number; idx: number }[] = [];
   let assigned = 0;
   for (let i = 0; i < positive.length; i += 1) {
     const item = positive[i];
+    if (!item) continue;
     const floored = Math.floor(item.rawTenths);
     result[item.key] = floored;
     assigned += floored;
@@ -414,12 +542,18 @@ function allocatePercentageTenths(items, totalTenths) {
   remainders.sort((a, b) => b.frac - a.frac || b.rawTenths - a.rawTenths || a.idx - b.idx);
   for (let i = 0; i < leftover; i += 1) {
     const target = remainders[i % remainders.length];
-    result[target.key] += 1;
+    if (target) {
+      result[target.key] += 1;
+    }
   }
   return result;
 }
 
-function loadBestTranscriptRows(conversationId, compactPath, paths = resolvePaths()) {
+function loadBestTranscriptRows(
+  conversationId: string,
+  compactPath: string,
+  paths: AnalyzerPaths = resolvePaths(),
+): { rows: RawTranscriptRow[]; usedFullTranscript: boolean } {
   if (isSafeSingleSegment(conversationId)) {
     const fullPath = path.join(
       paths.brainDir,
@@ -447,13 +581,13 @@ function loadBestTranscriptRows(conversationId, compactPath, paths = resolvePath
   };
 }
 
-const TRAJECTORY_KIND_PRIORITY = {
+const TRAJECTORY_KIND_PRIORITY: Record<TrajectoryPointKind, number> = {
   checkpoint_peak: 3,
   checkpoint_baseline: 2,
   turn: 1,
 };
 
-function toTrajectoryPoint(pt, kind) {
+function toTrajectoryPoint(pt: PlannerTurn, kind: TrajectoryPointKind): TrajectoryPoint {
   return {
     turn: pt.turn,
     stepIndex: typeof pt.row.step_index === "number" ? pt.row.step_index : pt.rowIndex,
@@ -462,11 +596,14 @@ function toTrajectoryPoint(pt, kind) {
     cacheReadTokens: pt.cacheReadTokens,
     outputTokens: pt.outputTokens,
     kind,
-    createdAt: pt.row.created_at || null,
+    createdAt: typeof pt.row.created_at === "string" ? pt.row.created_at : null,
   };
 }
 
-function buildTrajectory(plannerTurns, checkpointIndices) {
+function buildTrajectory(
+  plannerTurns: readonly PlannerTurn[],
+  checkpointIndices: readonly number[],
+): TrajectoryData {
   const totalTurnCount = plannerTurns.length;
   const checkpointCount = checkpointIndices.length;
 
@@ -484,7 +621,10 @@ function buildTrajectory(plannerTurns, checkpointIndices) {
     let points = plannerTurns.map((pt) => toTrajectoryPoint(pt, "turn"));
     if (points.length > TRAJECTORY_ACTIVE_EPOCH_CAP) {
       isBounded = true;
-      points = [points[0], ...points.slice(-(TRAJECTORY_ACTIVE_EPOCH_CAP - 1))];
+      const firstPt = points[0];
+      points = firstPt
+        ? [firstPt, ...points.slice(-(TRAJECTORY_ACTIVE_EPOCH_CAP - 1))]
+        : points.slice(-TRAJECTORY_ACTIVE_EPOCH_CAP);
     }
     return {
       points,
@@ -494,8 +634,8 @@ function buildTrajectory(plannerTurns, checkpointIndices) {
     };
   }
 
-  const byTurn = new Map();
-  const upsertPoint = (point) => {
+  const byTurn = new Map<number, TrajectoryPoint>();
+  const upsertPoint = (point: TrajectoryPoint) => {
     const existing = byTurn.get(point.turn);
     if (
       !existing ||
@@ -505,11 +645,14 @@ function buildTrajectory(plannerTurns, checkpointIndices) {
     }
   };
 
-  upsertPoint(toTrajectoryPoint(plannerTurns[0], "turn"));
+  const firstTurn = plannerTurns[0];
+  if (firstTurn) {
+    upsertPoint(toTrajectoryPoint(firstTurn, "turn"));
+  }
 
   for (const cpIdx of checkpointIndices) {
-    let peak = null;
-    let baseline = null;
+    let peak: PlannerTurn | null = null;
+    let baseline: PlannerTurn | null = null;
     for (const pt of plannerTurns) {
       if (pt.rowIndex < cpIdx) {
         peak = pt;
@@ -522,7 +665,7 @@ function buildTrajectory(plannerTurns, checkpointIndices) {
     if (baseline) upsertPoint(toTrajectoryPoint(baseline, "checkpoint_baseline"));
   }
 
-  const lastCpIdx = checkpointIndices[checkpointIndices.length - 1];
+  const lastCpIdx = checkpointIndices[checkpointIndices.length - 1] ?? -1;
   const activeEpochTurns = plannerTurns.filter((pt) => pt.rowIndex > lastCpIdx);
   let isBounded = false;
 
@@ -532,7 +675,10 @@ function buildTrajectory(plannerTurns, checkpointIndices) {
     );
     if (activePoints.length > TRAJECTORY_ACTIVE_EPOCH_CAP) {
       isBounded = true;
-      activePoints = [activePoints[0], ...activePoints.slice(-(TRAJECTORY_ACTIVE_EPOCH_CAP - 1))];
+      const firstActive = activePoints[0];
+      activePoints = firstActive
+        ? [firstActive, ...activePoints.slice(-(TRAJECTORY_ACTIVE_EPOCH_CAP - 1))]
+        : activePoints.slice(-TRAJECTORY_ACTIVE_EPOCH_CAP);
     }
     for (const point of activePoints) {
       upsertPoint(point);
@@ -548,11 +694,16 @@ function buildTrajectory(plannerTurns, checkpointIndices) {
   };
 }
 
-function buildTopTools(rows, anchorIdx, latestPlannerIdx, toolCallsTokens) {
+function buildTopTools(
+  rows: readonly RawTranscriptRow[],
+  anchorIdx: number,
+  latestPlannerIdx: number,
+  toolCallsTokens: number,
+): TopToolEntry[] {
   if (toolCallsTokens <= 0 || latestPlannerIdx <= anchorIdx) return [];
 
-  const statsByTool = new Map();
-  const ensureTool = (name) => {
+  const statsByTool = new Map<string, { calls: number; weight: number }>();
+  const ensureTool = (name: string) => {
     let entry = statsByTool.get(name);
     if (!entry) {
       entry = { calls: 0, weight: 0 };
@@ -564,6 +715,7 @@ function buildTopTools(rows, anchorIdx, latestPlannerIdx, toolCallsTokens) {
   for (let i = anchorIdx; i < latestPlannerIdx; i += 1) {
     const row = rows[i];
     if (
+      !row ||
       row.type !== "PLANNER_RESPONSE" ||
       !Array.isArray(row.tool_calls) ||
       row.tool_calls.length === 0
@@ -571,10 +723,15 @@ function buildTopTools(rows, anchorIdx, latestPlannerIdx, toolCallsTokens) {
       continue;
     }
 
-    const genericChars = [];
+    const genericChars: number[] = [];
     for (let j = i + 1; j <= latestPlannerIdx; j += 1) {
       const r = rows[j];
-      if (r.type === "PLANNER_RESPONSE" || r.type === "USER_INPUT" || r.type === "CHECKPOINT") {
+      if (
+        !r ||
+        r.type === "PLANNER_RESPONSE" ||
+        r.type === "USER_INPUT" ||
+        r.type === "CHECKPOINT"
+      ) {
         break;
       }
       if (r.type === "SYSTEM_MESSAGE" || r.type === "ERROR_MESSAGE") continue;
@@ -590,7 +747,7 @@ function buildTopTools(rows, anchorIdx, latestPlannerIdx, toolCallsTokens) {
         const name = row.tool_calls[k]?.name || "unknown";
         const entry = ensureTool(name);
         entry.calls += 1;
-        entry.weight += callSizes[k] + genericChars[k];
+        entry.weight += (callSizes[k] ?? 1) + (genericChars[k] ?? 1);
       }
     } else {
       const totalGeneric = genericChars.reduce((acc, v) => acc + v, 0);
@@ -598,9 +755,10 @@ function buildTopTools(rows, anchorIdx, latestPlannerIdx, toolCallsTokens) {
       for (let k = 0; k < row.tool_calls.length; k += 1) {
         const name = row.tool_calls[k]?.name || "unknown";
         const entry = ensureTool(name);
-        const genShare = totalCallSize > 0 ? (totalGeneric * callSizes[k]) / totalCallSize : 0;
+        const callSize = callSizes[k] ?? 1;
+        const genShare = totalCallSize > 0 ? (totalGeneric * callSize) / totalCallSize : 0;
         entry.calls += 1;
-        entry.weight += callSizes[k] + genShare;
+        entry.weight += callSize + genShare;
       }
     }
   }
@@ -613,7 +771,7 @@ function buildTopTools(rows, anchorIdx, latestPlannerIdx, toolCallsTokens) {
   const allocated = allocateProportionally(toolCallsTokens, weightMap);
   return Array.from(statsByTool.entries())
     .map(([name, s]) => {
-      const estTokens = allocated[name] || 0;
+      const estTokens = allocated[name] ?? 0;
       const sharePercent =
         toolCallsTokens > 0 ? Math.round((estTokens / toolCallsTokens) * 1000) / 10 : 0;
       return {
@@ -631,13 +789,16 @@ function buildTopTools(rows, anchorIdx, latestPlannerIdx, toolCallsTokens) {
     .slice(0, 10);
 }
 
-export function scanConversationArtifacts(conversationId, paths = resolvePaths()) {
+export function scanConversationArtifacts(
+  conversationId: string,
+  paths: AnalyzerPaths = resolvePaths(),
+): ArtifactsSummary {
   if (!isSafeSingleSegment(conversationId)) {
     return { count: 0, totalBytes: 0, totalEstTokens: 0, items: [] };
   }
 
   const convDir = path.join(paths.brainDir, conversationId);
-  const allItems = [];
+  const allItems: ArtifactItem[] = [];
   let totalBytes = 0;
 
   try {
@@ -650,10 +811,10 @@ export function scanConversationArtifacts(conversationId, paths = resolvePaths()
         const fileUri = safeRealFileUri(fullPath, convDir);
         if (!fileUri) continue;
 
-        const meta = readJsonSafe(`${fullPath}.metadata.json`);
+        const meta = asRecord(readJsonSafe(`${fullPath}.metadata.json`));
         const userFacing = Boolean(meta?.userFacing ?? meta?.UserFacing);
         const rawSummary = meta?.summary ?? meta?.Summary;
-        let summary = null;
+        let summary: string | null = null;
         if (typeof rawSummary === "string") {
           const collapsed = rawSummary.replace(/\s+/g, " ").trim();
           if (collapsed) {
@@ -692,31 +853,39 @@ export function scanConversationArtifacts(conversationId, paths = resolvePaths()
   };
 }
 
+export interface AnalyzeTranscriptOptions {
+  includeDetails?: boolean;
+  kind?: ConversationKind;
+  annotationTitle?: string | null;
+  paths?: AnalyzerPaths;
+}
+
 export function analyzeTranscriptRows(
-  conversationId,
-  rows,
-  mtimeIso,
-  titleOverride,
-  runState,
-  usedFullTranscript,
+  conversationId: string,
+  rows: readonly RawTranscriptRow[],
+  mtimeIso: string,
+  titleOverride: string | null,
+  runState: string | null,
+  usedFullTranscript: boolean,
   {
     includeDetails = true,
     kind = "interactive",
-    annotationTitle = undefined,
-    paths = undefined,
-  } = {},
-) {
-  let firstUserRow = null;
-  const checkpointIndices = [];
-  const plannerTurns = [];
+    annotationTitle,
+    paths,
+  }: AnalyzeTranscriptOptions = {},
+): ConversationDetail {
+  let firstUserRow: RawTranscriptRow | null = null;
+  const checkpointIndices: number[] = [];
+  const plannerTurns: PlannerTurn[] = [];
   let totalOutputTokens = 0;
   let cumulativeInputTokens = 0;
   let cumulativeCacheReadTokens = 0;
   let cacheInvalidationCount = 0;
-  let prevPlannerCacheRead = null;
+  let prevPlannerCacheRead: number | null = null;
 
   for (let i = 0; i < rows.length; i += 1) {
     const row = rows[i];
+    if (!row) continue;
     if (row.type === "USER_INPUT" && !firstUserRow) {
       firstUserRow = row;
     } else if (row.type === "CHECKPOINT") {
@@ -769,9 +938,11 @@ export function analyzeTranscriptRows(
     requestTitle ||
     `Thread ${conversationId.slice(0, 8)}`;
 
-  if (plannerTurns.length === 0) {
+  const firstTurn = plannerTurns[0];
+  const latestTurn = plannerTurns[plannerTurns.length - 1];
+  if (!firstTurn || !latestTurn) {
     const model = resolveModelInfo(null);
-    const emptyResult = {
+    const emptyResult: ConversationDetail = {
       conversationId,
       title,
       kind,
@@ -811,17 +982,17 @@ export function analyzeTranscriptRows(
     return emptyResult;
   }
 
-  const firstTurn = plannerTurns[0];
-  const latestTurn = plannerTurns[plannerTurns.length - 1];
   const firstPlannerIdx = firstTurn.rowIndex;
   const latestPlannerIdx = latestTurn.rowIndex;
   const latestPlanner = latestTurn.row;
-  const lastCheckpointIdx = checkpointCount > 0 ? checkpointIndices[checkpointCount - 1] : -1;
+  const lastCheckpointIdx =
+    checkpointCount > 0 ? (checkpointIndices[checkpointCount - 1] ?? -1) : -1;
 
   let effectiveCheckpointIdx = -1;
   for (let i = checkpointIndices.length - 1; i >= 0; i -= 1) {
-    if (checkpointIndices[i] < latestPlannerIdx) {
-      effectiveCheckpointIdx = checkpointIndices[i];
+    const cpIdx = checkpointIndices[i];
+    if (cpIdx !== undefined && cpIdx < latestPlannerIdx) {
+      effectiveCheckpointIdx = cpIdx;
       break;
     }
   }
@@ -835,8 +1006,9 @@ export function analyzeTranscriptRows(
 
   let postCheckpointOutputTokens = 0;
   for (let i = Math.max(0, lastCheckpointIdx + 1); i < rows.length; i += 1) {
-    if (rows[i].type === "PLANNER_RESPONSE" && typeof rows[i].output_tokens === "number") {
-      postCheckpointOutputTokens += rows[i].output_tokens;
+    const r = rows[i];
+    if (r && r.type === "PLANNER_RESPONSE" && typeof r.output_tokens === "number") {
+      postCheckpointOutputTokens += r.output_tokens;
     }
   }
 
@@ -867,7 +1039,7 @@ export function analyzeTranscriptRows(
     checkpointBufferEst = 0;
     anchorTotal = baselineEst + initialMessagesEst;
   } else {
-    const postCpTurn = plannerTurns.find((t) => t.rowIndex > effectiveCheckpointIdx);
+    const postCpTurn = plannerTurns.find((t) => t.rowIndex > effectiveCheckpointIdx) ?? latestTurn;
     anchorIdx = postCpTurn.rowIndex;
     const postCpTotal = postCpTurn.activeTokens;
     baselineEst = Math.min(turn1Baseline, postCpTotal, activeTokens);
@@ -887,6 +1059,7 @@ export function analyzeTranscriptRows(
   // A planner turn's output enters prompt context only on subsequent turns ([anchorIdx, latestPlannerIdx))
   for (let i = anchorIdx; i < latestPlannerIdx; i += 1) {
     const row = rows[i];
+    if (!row) continue;
     if (row.type === "PLANNER_RESPONSE") {
       agentResponseChars += estimateAgentTextChars(row);
       toolCallChars += estimateToolCallsChars(row);
@@ -924,7 +1097,7 @@ export function analyzeTranscriptRows(
   const agentResponsesTokens = allocated.agentResponses;
   const systemMessagesTokens = allocated.systemMessages;
 
-  const rawSegments = [
+  const rawSegments: ContextSegment[] = [
     {
       id: "baseline",
       label: "System and baseline",
@@ -993,11 +1166,11 @@ export function analyzeTranscriptRows(
     });
   }
 
-  let freePercent = null;
+  let freePercent: number | null = null;
   let adjustedUsedPercent = usedPercent;
   if (contextWindow !== null && contextWindow > 0) {
     if (activeTokens <= contextWindow) {
-      const allocItems = [
+      const allocItems: { key: string; rawTenths: number }[] = [
         ...rawSegments.map((seg) => ({
           key: seg.id,
           rawTenths: (seg.tokens / contextWindow) * 1000,
@@ -1006,10 +1179,11 @@ export function analyzeTranscriptRows(
       ];
       const tenths = allocatePercentageTenths(allocItems, 1000);
       for (const seg of rawSegments) {
-        seg.percent = tenths[seg.id] / 10;
+        seg.percent = (tenths[seg.id] ?? 0) / 10;
       }
-      freePercent = tenths.free / 10;
-      adjustedUsedPercent = (1000 - tenths.free) / 10;
+      const freeTenths = tenths.free ?? 0;
+      freePercent = freeTenths / 10;
+      adjustedUsedPercent = (1000 - freeTenths) / 10;
     } else {
       const usedTenths = Math.round((activeTokens / contextWindow) * 1000);
       const allocItems = rawSegments.map((seg) => ({
@@ -1018,20 +1192,20 @@ export function analyzeTranscriptRows(
       }));
       const tenths = allocatePercentageTenths(allocItems, usedTenths);
       for (const seg of rawSegments) {
-        seg.percent = tenths[seg.id] / 10;
+        seg.percent = (tenths[seg.id] ?? 0) / 10;
       }
       freePercent = 0;
       adjustedUsedPercent = usedTenths / 10;
     }
   }
 
-  const result = {
+  const result: ConversationDetail = {
     conversationId,
     title,
     kind,
     runState: runState || null,
     model,
-    lastUpdated: latestPlanner.created_at || mtimeIso,
+    lastUpdated: typeof latestPlanner.created_at === "string" ? latestPlanner.created_at : mtimeIso,
     usedFullTranscript,
     exact: {
       activeTokens,
@@ -1063,19 +1237,19 @@ export function analyzeTranscriptRows(
 }
 
 function summarizeConversationFast(
-  conversationId,
-  transcriptPath,
-  mtimeMs,
-  serviceInfo,
-  paths = resolvePaths(),
-) {
+  conversationId: string,
+  transcriptPath: string,
+  mtimeMs: number,
+  serviceInfo: ServiceConversationInfo | undefined,
+  paths: AnalyzerPaths = resolvePaths(),
+): ConversationSummary | null {
   const cacheKey = path.resolve(transcriptPath);
   const cached = summaryCache.get(cacheKey);
-  let base = cached && cached.mtimeMs === mtimeMs ? cached.base : null;
+  let base: CachedSummaryBase | null = cached && cached.mtimeMs === mtimeMs ? cached.base : null;
 
   if (!base) {
-    let firstUserRow = null;
-    let latestPlanner = null;
+    let firstUserRow: RawTranscriptRow | null = null;
+    let latestPlanner: RawTranscriptRow | null = null;
     let checkpointCount = 0;
     let turnCount = 0;
 
@@ -1087,19 +1261,19 @@ function summarizeConversationFast(
         if (!line) continue;
         if (!firstUserRow && line.includes('"USER_INPUT"')) {
           try {
-            const obj = JSON.parse(line);
-            if (obj.type === "USER_INPUT") firstUserRow = obj;
+            const obj = asRecord(JSON.parse(line)) as RawTranscriptRow | null;
+            if (obj?.type === "USER_INPUT") firstUserRow = obj;
           } catch {}
         } else if (line.includes('"CHECKPOINT"')) {
           try {
-            const obj = JSON.parse(line);
-            if (obj.type === "CHECKPOINT") checkpointCount += 1;
+            const obj = asRecord(JSON.parse(line)) as RawTranscriptRow | null;
+            if (obj?.type === "CHECKPOINT") checkpointCount += 1;
           } catch {}
         } else if (line.includes('"PLANNER_RESPONSE"')) {
           try {
-            const obj = JSON.parse(line);
+            const obj = asRecord(JSON.parse(line)) as RawTranscriptRow | null;
             if (
-              obj.type === "PLANNER_RESPONSE" &&
+              obj?.type === "PLANNER_RESPONSE" &&
               (typeof obj.input_tokens === "number" || typeof obj.cache_read_tokens === "number")
             ) {
               latestPlanner = obj;
@@ -1130,7 +1304,10 @@ function summarizeConversationFast(
       usedPercent,
       turnCount,
       checkpointCount,
-      lastUpdated: latestPlanner?.created_at || new Date(mtimeMs).toISOString(),
+      lastUpdated:
+        typeof latestPlanner?.created_at === "string"
+          ? latestPlanner.created_at
+          : new Date(mtimeMs).toISOString(),
     };
     summaryCache.set(cacheKey, { mtimeMs, base });
   }
@@ -1160,7 +1337,7 @@ function summarizeConversationFast(
   };
 }
 
-function readJsonSafe(filePath) {
+function readJsonSafe(filePath: string): unknown {
   try {
     return JSON.parse(fs.readFileSync(filePath, "utf8"));
   } catch {
@@ -1168,7 +1345,7 @@ function readJsonSafe(filePath) {
   }
 }
 
-function resolveFileUriWorkspace(uri) {
+function resolveFileUriWorkspace(uri: unknown): string | null {
   if (typeof uri !== "string" || !uri.startsWith("file://")) return null;
   try {
     const fsPath = fileURLToPath(uri);
@@ -1178,7 +1355,7 @@ function resolveFileUriWorkspace(uri) {
   }
 }
 
-function safeRealFileUri(filePath, allowedRoot = null) {
+function safeRealFileUri(filePath: string, allowedRoot: string | null = null): string | null {
   try {
     const real = fs.realpathSync(filePath);
     const st = fs.statSync(real);
@@ -1195,24 +1372,29 @@ function safeRealFileUri(filePath, allowedRoot = null) {
   }
 }
 
-function resolveProjectWorkspacePath(projectJson) {
-  const resources = projectJson?.projectResources?.resources;
+function resolveProjectWorkspacePath(projectJson: unknown): string | null {
+  const root = asRecord(projectJson);
+  const projectResources = asRecord(root?.projectResources);
+  const resources = projectResources?.resources;
   if (!Array.isArray(resources)) return null;
-  for (const res of resources) {
-    const uri = res?.gitFolder?.folderUri || res?.localFolder?.folderUri || res?.folderUri || null;
+  for (const rawRes of resources) {
+    const res = asRecord(rawRes);
+    const gitFolder = asRecord(res?.gitFolder);
+    const localFolder = asRecord(res?.localFolder);
+    const uri = gitFolder?.folderUri || localFolder?.folderUri || res?.folderUri || null;
     const resolved = resolveFileUriWorkspace(uri);
     if (resolved) return resolved;
   }
   return null;
 }
 
-export function listKnownWorkspaces(paths = resolvePaths()) {
-  const byPath = new Map();
+export function listKnownWorkspaces(paths: AnalyzerPaths = resolvePaths()): KnownWorkspace[] {
+  const byPath = new Map<string, KnownWorkspace & { hasExplicitName: boolean }>();
   try {
     for (const dirent of fs.readdirSync(paths.projectsDir, { withFileTypes: true })) {
       if (!dirent.isFile() || !dirent.name.endsWith(".json")) continue;
-      const projectJson = readJsonSafe(path.join(paths.projectsDir, dirent.name));
-      if (!projectJson || typeof projectJson !== "object") continue;
+      const projectJson = asRecord(readJsonSafe(path.join(paths.projectsDir, dirent.name)));
+      if (!projectJson) continue;
       const resolvedPath = resolveProjectWorkspacePath(projectJson);
       if (!resolvedPath) continue;
 
@@ -1242,7 +1424,20 @@ export function listKnownWorkspaces(paths = resolvePaths()) {
     .map(({ id, name, path: wsPath }) => ({ id, name, path: wsPath }));
 }
 
-function resolveWorkspaceRoot({ workspacePath, mcpRoots, projectId, savedWorkspacePath }, paths) {
+function resolveWorkspaceRoot(
+  {
+    workspacePath,
+    mcpRoots,
+    projectId,
+    savedWorkspacePath,
+  }: {
+    workspacePath?: string;
+    mcpRoots?: readonly string[];
+    projectId?: string | null;
+    savedWorkspacePath?: string | null;
+  },
+  paths: AnalyzerPaths,
+): WorkspaceResolution {
   const argWorkspace = validateWorkspaceDir(workspacePath);
   if (argWorkspace) {
     return { path: argWorkspace, source: "arg" };
@@ -1273,7 +1468,10 @@ function resolveWorkspaceRoot({ workspacePath, mcpRoots, projectId, savedWorkspa
   return { path: null, source: "none" };
 }
 
-function resolveInsideWorkspace(wsRoot, candidatePath) {
+function resolveInsideWorkspace(
+  wsRoot: string,
+  candidatePath: string,
+): { real: string; size: number } | null {
   try {
     const real = fs.realpathSync(candidatePath);
     if (real !== wsRoot && !real.startsWith(wsRoot + path.sep)) return null;
@@ -1285,9 +1483,9 @@ function resolveInsideWorkspace(wsRoot, candidatePath) {
   }
 }
 
-function inspectSkillMetadata(skillMdPath, fallbackName, scope) {
+function inspectSkillMetadata(skillMdPath: string, fallbackName: string, scope: string): SkillItem {
   let text = "";
-  let fd = null;
+  let fd: number | null = null;
   try {
     fd = fs.openSync(skillMdPath, "r");
     const buf = Buffer.allocUnsafe(SKILL_HEAD_READ_BYTES);
@@ -1306,10 +1504,10 @@ function inspectSkillMetadata(skillMdPath, fallbackName, scope) {
   let headerBytes = Math.min(text.length, 320);
   let name = fallbackName;
   const fm = text.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-  if (fm) {
+  if (fm?.[1] !== undefined) {
     headerBytes = fm[1].length + 64;
     const nm = fm[1].match(/^name:\s*(.+)$/m);
-    if (nm) name = nm[1].trim().replace(/^["']|["']$/g, "");
+    if (nm?.[1]) name = nm[1].trim().replace(/^["']|["']$/g, "");
   }
   return {
     name,
@@ -1318,50 +1516,64 @@ function inspectSkillMetadata(skillMdPath, fallbackName, scope) {
   };
 }
 
+export interface ScanLocalInventoryOptions {
+  workspacePath?: string;
+  mcpRoots?: readonly string[];
+  projectId?: string | null;
+  savedWorkspacePath?: string | null;
+  geminiHome?: string;
+}
+
 export function scanLocalInventory({
   workspacePath,
   mcpRoots,
   projectId,
   savedWorkspacePath,
   geminiHome,
-} = {}) {
+}: ScanLocalInventoryOptions = {}): LocalInventory {
   const paths = resolvePaths({ geminiHome });
-  const configJson = readJsonSafe(path.join(paths.configDir, "config.json")) || {};
-  const pluginConfigs =
-    configJson?.plugins && typeof configJson.plugins === "object" ? configJson.plugins : {};
+  const configJson = asRecord(readJsonSafe(path.join(paths.configDir, "config.json"))) || {};
+  const pluginConfigs = asRecord(configJson.plugins) || {};
 
   // 1. Discover configured MCP server names from global config + installed plugins
-  const configuredServers = new Set();
-  const globalMcp = readJsonSafe(path.join(paths.configDir, "mcp_config.json"));
-  if (globalMcp?.mcpServers && typeof globalMcp.mcpServers === "object") {
-    for (const [name, cfg] of Object.entries(globalMcp.mcpServers)) {
+  const configuredServers = new Set<string>();
+  const globalMcp = asRecord(readJsonSafe(path.join(paths.configDir, "mcp_config.json")));
+  const globalServers = asRecord(globalMcp?.mcpServers);
+  if (globalServers) {
+    for (const [name, rawCfg] of Object.entries(globalServers)) {
+      const cfg = asRecord(rawCfg);
       if (!cfg?.disabled) configuredServers.add(name);
     }
   }
 
-  const pluginRules = [];
-  const skills = [];
+  const pluginRules: RuleItem[] = [];
+  const skills: SkillItem[] = [];
 
   try {
     for (const entry of fs.readdirSync(paths.pluginsDir, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue;
       const pluginDir = path.join(paths.pluginsDir, entry.name);
-      const pluginJson = readJsonSafe(path.join(pluginDir, "plugin.json"));
+      const pluginJson = asRecord(readJsonSafe(path.join(pluginDir, "plugin.json")));
 
       // config.json plugins[dirName].enabled -> plugins[pluginJson.name].enabled -> !pluginJson.disabled
-      let enabled;
-      if (typeof pluginConfigs[entry.name]?.enabled === "boolean") {
-        enabled = pluginConfigs[entry.name].enabled;
-      } else if (pluginJson?.name && typeof pluginConfigs[pluginJson.name]?.enabled === "boolean") {
-        enabled = pluginConfigs[pluginJson.name].enabled;
+      const dirCfg = asRecord(pluginConfigs[entry.name]);
+      const namedCfg =
+        typeof pluginJson?.name === "string" ? asRecord(pluginConfigs[pluginJson.name]) : null;
+      let enabled: boolean;
+      if (typeof dirCfg?.enabled === "boolean") {
+        enabled = dirCfg.enabled;
+      } else if (typeof namedCfg?.enabled === "boolean") {
+        enabled = namedCfg.enabled;
       } else {
         enabled = !pluginJson?.disabled;
       }
       if (!enabled) continue;
 
-      const pluginMcp = readJsonSafe(path.join(pluginDir, "mcp_config.json"));
-      if (pluginMcp?.mcpServers && typeof pluginMcp.mcpServers === "object") {
-        for (const [srvName, cfg] of Object.entries(pluginMcp.mcpServers)) {
+      const pluginMcp = asRecord(readJsonSafe(path.join(pluginDir, "mcp_config.json")));
+      const pluginServers = asRecord(pluginMcp?.mcpServers);
+      if (pluginServers) {
+        for (const [srvName, rawCfg] of Object.entries(pluginServers)) {
+          const cfg = asRecord(rawCfg);
           if (!cfg?.disabled) {
             configuredServers.add(srvName);
             configuredServers.add(`${entry.name}_${srvName}`);
@@ -1433,17 +1645,17 @@ export function scanLocalInventory({
   } catch {}
 
   // Global rule files
-  const rules = [...pluginRules];
+  const rules: RuleItem[] = [...pluginRules];
   for (const candidate of [
     {
       name: "~/.gemini/GEMINI.md",
       filePath: path.join(paths.geminiHome, "GEMINI.md"),
-      scope: "global",
+      scope: "global" as const,
     },
     {
       name: "~/.gemini/config/AGENTS.md",
       filePath: path.join(paths.configDir, "AGENTS.md"),
-      scope: "global",
+      scope: "global" as const,
     },
   ]) {
     try {
@@ -1469,8 +1681,8 @@ export function scanLocalInventory({
     paths,
   );
   if (workspace.path) {
-    const seenRuleRealPaths = new Set();
-    const seenSkillRealPaths = new Set();
+    const seenRuleRealPaths = new Set<string>();
+    const seenSkillRealPaths = new Set<string>();
 
     for (const rootRuleName of ["GEMINI.md", "AGENTS.md"]) {
       const resolved = resolveInsideWorkspace(
@@ -1528,7 +1740,7 @@ export function scanLocalInventory({
   }
 
   // 2. Scan cached MCP tool schema files under ~/.gemini/antigravity/mcp/
-  const mcpServers = [];
+  const mcpServers: McpServerInventoryEntry[] = [];
   let totalMcpTools = 0;
   let totalMcpSchemaBytes = 0;
   let totalMcpInstructionBytes = 0;
@@ -1629,9 +1841,15 @@ export function scanLocalInventory({
   };
 }
 
-function scanBrainTranscripts(paths) {
-  const transcriptEntries = [];
-  const seenTranscriptPaths = new Set();
+interface TranscriptEntry {
+  conversationId: string;
+  transcriptPath: string;
+  mtimeMs: number;
+}
+
+function scanBrainTranscripts(paths: AnalyzerPaths): TranscriptEntry[] {
+  const transcriptEntries: TranscriptEntry[] = [];
+  const seenTranscriptPaths = new Set<string>();
   try {
     for (const dirent of fs.readdirSync(paths.brainDir, { withFileTypes: true })) {
       if (!dirent.isDirectory()) continue;
@@ -1671,6 +1889,17 @@ function scanBrainTranscripts(paths) {
   return transcriptEntries;
 }
 
+export interface GetContextSnapshotOptions {
+  conversationId?: string;
+  limit?: number;
+  includeSubagents?: boolean;
+  includeDetails?: boolean;
+  workspacePath?: string;
+  savedWorkspacePath?: string | null;
+  mcpRoots?: Promise<readonly string[] | undefined> | readonly string[];
+  geminiHome?: string;
+}
+
 export async function getContextSnapshot({
   conversationId,
   limit = 35,
@@ -1680,13 +1909,13 @@ export async function getContextSnapshot({
   savedWorkspacePath,
   mcpRoots,
   geminiHome,
-} = {}) {
+}: GetContextSnapshotOptions = {}): Promise<ContextSnapshot> {
   const paths = resolvePaths({ geminiHome });
   const safeLimit = Math.max(1, Math.min(100, Number(limit) || 35));
   const { map: serviceMap, status: serviceStatus } = await fetchConversationServiceTitles(200);
   const transcriptEntries = scanBrainTranscripts(paths);
 
-  const candidateEntries = [];
+  const candidateEntries: TranscriptEntry[] = [];
   if (includeSubagents) {
     for (const entry of transcriptEntries) {
       if (candidateEntries.length >= safeLimit) break;
@@ -1703,7 +1932,7 @@ export async function getContextSnapshot({
     }
   }
 
-  const conversations = [];
+  const conversations: ConversationSummary[] = [];
   for (const entry of candidateEntries) {
     const summary = summarizeConversationFast(
       entry.conversationId,
@@ -1716,10 +1945,10 @@ export async function getContextSnapshot({
   }
 
   const validRequestedId = isSafeSingleSegment(conversationId);
-  let selectedEntry = null;
+  let selectedEntry: TranscriptEntry | null = null;
   let requestedConversationFound = true;
 
-  if (conversationId !== undefined && conversationId !== null && conversationId !== "") {
+  if (conversationId !== undefined) {
     if (!validRequestedId) {
       requestedConversationFound = false;
     } else {
@@ -1728,16 +1957,14 @@ export async function getContextSnapshot({
         requestedConversationFound = false;
       }
     }
-  } else if (conversationId === "") {
-    requestedConversationFound = false;
   }
 
   if (!selectedEntry) {
     selectedEntry = candidateEntries[0] || transcriptEntries[0] || null;
   }
 
-  let current = null;
-  let selectedProjectId = null;
+  let current: ConversationDetail | null = null;
+  let selectedProjectId: string | null = null;
   if (selectedEntry) {
     const { rows, usedFullTranscript } = loadBestTranscriptRows(
       selectedEntry.conversationId,
@@ -1778,7 +2005,7 @@ export async function getContextSnapshot({
   });
 
   return {
-    schemaVersion: 2,
+    schemaVersion: SCHEMA_VERSION,
     generatedAt: new Date().toISOString(),
     serviceStatus,
     totalTrackedConversations: transcriptEntries.length,
@@ -1790,6 +2017,16 @@ export async function getContextSnapshot({
   };
 }
 
+export interface ListConversationsOptions {
+  query?: string;
+  kind?: ListKindFilter;
+  filter?: ConversationFilter;
+  sort?: ConversationSort;
+  offset?: number;
+  limit?: number;
+  geminiHome?: string;
+}
+
 export async function listConversations({
   query = "",
   kind = "interactive",
@@ -1798,49 +2035,63 @@ export async function listConversations({
   offset = 0,
   limit = 35,
   geminiHome,
-} = {}) {
+}: ListConversationsOptions = {}): Promise<ConversationListResponse> {
   const paths = resolvePaths({ geminiHome });
   const { map: serviceMap, status: serviceStatus } = await fetchConversationServiceTitles(200);
   const transcriptEntries = scanBrainTranscripts(paths);
 
   const q = typeof query === "string" ? query.trim().toLowerCase() : "";
-  const safeKind = ["interactive", "all", "subagent", "background"].includes(kind)
+  const safeKind: ListKindFilter = (
+    ["interactive", "all", "subagent", "background"] as const
+  ).includes(kind)
     ? kind
     : "interactive";
-  const safeFilter = ["all", "high_usage", "checkpointed", "running"].includes(filter)
+  const safeFilter: ConversationFilter = (
+    ["all", "high_usage", "checkpointed", "running"] as const
+  ).includes(filter)
     ? filter
     : "all";
-  const safeSort = ["recent", "usage_desc", "tokens_desc", "checkpoints_desc"].includes(sort)
+  const safeSort: ConversationSort = (
+    ["recent", "usage_desc", "tokens_desc", "checkpoints_desc"] as const
+  ).includes(sort)
     ? sort
     : "recent";
   const safeOffset = Math.max(0, Math.floor(Number(offset) || 0));
   const safeLimit = Math.max(1, Math.min(100, Math.floor(Number(limit) || 35)));
 
-  const interactiveEntries = [];
-  const nonInteractiveEntries = [];
+  const interactiveEntries: {
+    entry: TranscriptEntry;
+    entryKind: ConversationKind;
+    svc: ServiceConversationInfo | undefined;
+  }[] = [];
+  const nonInteractiveEntries: {
+    entry: TranscriptEntry;
+    entryKind: ConversationKind;
+    svc: ServiceConversationInfo | undefined;
+  }[] = [];
   for (const entry of transcriptEntries) {
     const pbtxtPath = path.join(paths.annotationsDir, `${entry.conversationId}.pbtxt`);
     const hasAnnotation = fs.existsSync(pbtxtPath);
     const svc = serviceMap.get(entry.conversationId);
     const entryKind = classifyConversationKind(hasAnnotation, svc);
     if (entryKind === "interactive") {
-      interactiveEntries.push({ ...entry, entryKind, svc });
+      interactiveEntries.push({ entry, entryKind, svc });
     } else {
-      nonInteractiveEntries.push({ ...entry, entryKind, svc });
+      nonInteractiveEntries.push({ entry, entryKind, svc });
     }
   }
 
-  const interactiveSummaries = [];
+  const interactiveSummaries: ConversationSummary[] = [];
   let highUsageInteractiveCount = 0;
   let checkpointedInteractiveCount = 0;
   let runningCount = 0;
 
-  for (const entry of interactiveEntries) {
+  for (const item of interactiveEntries) {
     const summary = summarizeConversationFast(
-      entry.conversationId,
-      entry.transcriptPath,
-      entry.mtimeMs,
-      entry.svc,
+      item.entry.conversationId,
+      item.entry.transcriptPath,
+      item.entry.mtimeMs,
+      item.svc,
       paths,
     );
     if (!summary) continue;
@@ -1863,27 +2114,27 @@ export async function listConversations({
     highUsageInteractiveCount,
     checkpointedInteractiveCount,
     runningCount,
-    fleetScope: "interactive",
+    fleetScope: "interactive" as const,
   };
 
-  let pool = [];
+  let pool: ConversationSummary[] = [];
   if (safeKind === "interactive") {
     pool = interactiveSummaries;
   } else {
     if (safeKind === "all") {
       pool = [...interactiveSummaries];
     }
-    for (const entry of nonInteractiveEntries) {
-      if (safeKind === "subagent" && entry.entryKind !== "subagent") continue;
-      if (safeKind === "background" && entry.entryKind !== "background") continue;
-      if (safeFilter === "running" && entry.svc?.runState !== "RUN_STATE_RUNNING") {
+    for (const item of nonInteractiveEntries) {
+      if (safeKind === "subagent" && item.entryKind !== "subagent") continue;
+      if (safeKind === "background" && item.entryKind !== "background") continue;
+      if (safeFilter === "running" && item.svc?.runState !== "RUN_STATE_RUNNING") {
         continue;
       }
       const summary = summarizeConversationFast(
-        entry.conversationId,
-        entry.transcriptPath,
-        entry.mtimeMs,
-        entry.svc,
+        item.entry.conversationId,
+        item.entry.transcriptPath,
+        item.entry.mtimeMs,
+        item.svc,
         paths,
       );
       if (summary) pool.push(summary);
@@ -1910,7 +2161,12 @@ export async function listConversations({
       const aNull = a.usedPercent === null;
       const bNull = b.usedPercent === null;
       if (aNull !== bNull) return aNull ? 1 : -1;
-      if (!aNull && b.usedPercent !== a.usedPercent) {
+      if (
+        !aNull &&
+        b.usedPercent !== null &&
+        a.usedPercent !== null &&
+        b.usedPercent !== a.usedPercent
+      ) {
         return b.usedPercent - a.usedPercent;
       }
       return b.mtimeMs - a.mtimeMs || a.conversationId.localeCompare(b.conversationId);
@@ -1935,7 +2191,7 @@ export async function listConversations({
 
   const items = pool.slice(safeOffset, safeOffset + safeLimit);
   return {
-    schemaVersion: 2,
+    schemaVersion: SCHEMA_VERSION,
     generatedAt: new Date().toISOString(),
     serviceStatus,
     fleet,
