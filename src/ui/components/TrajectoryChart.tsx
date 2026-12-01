@@ -14,6 +14,7 @@ import { formatTokens } from "../format.ts";
 export interface TrajectoryChartProps {
   trajectory: TrajectoryData | null | undefined;
   contextWindow: number | null | undefined;
+  conversationId?: string | null;
   activeIdx?: number | null;
   onScrubActiveChange?: (scrubbing: boolean) => void;
 }
@@ -21,6 +22,7 @@ export interface TrajectoryChartProps {
 export function TrajectoryChart({
   trajectory,
   contextWindow,
+  conversationId,
   activeIdx = null,
   onScrubActiveChange,
 }: TrajectoryChartProps) {
@@ -37,6 +39,9 @@ export function TrajectoryChart({
   const scrubberRef = useRef<HTMLDivElement | null>(null);
   const keyScrubbingRef = useRef(false);
   keyScrubbingRef.current = keyScrubbing;
+  const onScrubActiveChangeRef = useRef(onScrubActiveChange);
+  onScrubActiveChangeRef.current = onScrubActiveChange;
+  const isFirstRenderRef = useRef(true);
 
   const hasControlledActiveIdx =
     geom !== null && activeIdx !== null && activeIdx >= 0 && activeIdx < geom.coords.length;
@@ -45,8 +50,25 @@ export function TrajectoryChart({
   const isScrubbing = isInteractiveScrubbing || hasControlledActiveIdx;
 
   useEffect(() => {
-    onScrubActiveChange?.(pointerScrubbing || keyScrubbing);
-  }, [pointerScrubbing, keyScrubbing, onScrubActiveChange]);
+    onScrubActiveChange?.(geom !== null && (pointerScrubbing || keyScrubbing));
+  }, [geom, pointerScrubbing, keyScrubbing, onScrubActiveChange]);
+
+  useEffect(() => {
+    return () => {
+      onScrubActiveChangeRef.current?.(false);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (isFirstRenderRef.current) {
+      isFirstRenderRef.current = false;
+      return;
+    }
+    dragPointerIdRef.current = null;
+    setPointerScrubbing(false);
+    setKeyScrubbing(false);
+    setScrubIdx(null);
+  }, [conversationId, trajectory]);
 
   useEffect(() => {
     const onBlur = () => {

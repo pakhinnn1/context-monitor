@@ -12,7 +12,7 @@ import {
 
 export interface WorkspacePickerProps {
   inventory: LocalInventory | null | undefined;
-  selectedWorkspacePath: string | null;
+  selectedWorkspacePath: string | null | undefined;
   onSelectWorkspace: (workspacePath: string | null) => void;
 }
 
@@ -24,7 +24,9 @@ export function WorkspacePicker({
   const known = inventory?.knownWorkspaces ?? [];
   const ws = inventory?.workspace ?? { path: null, source: "none" as const };
   const activeSelection =
-    selectedWorkspacePath || (ws.source === "saved" || ws.source === "arg" ? ws.path : "") || "";
+    selectedWorkspacePath !== undefined
+      ? (selectedWorkspacePath ?? "")
+      : (ws.source === "saved" || ws.source === "arg" ? ws.path : "") || "";
 
   const knownPaths = new Set(known.map((k) => k.path));
   const items: SelectItemOption[] = [

@@ -7,7 +7,6 @@ import { useApp, useHostStyles } from "@modelcontextprotocol/ext-apps/react";
 import { Info, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
-  ContextSnapshot,
   ConversationFilter,
   ConversationSort,
   ListKindFilter,
@@ -38,6 +37,14 @@ import {
   isContextSnapshot,
   isConversationListResponse,
 } from "./lib/guards.ts";
+import {
+  isSnapshotRefreshed,
+  isSnapshotRefreshing,
+  snapshotMachine,
+  type SnapshotMachineEvent,
+  type SnapshotMachineSnapshot,
+  type SnapshotRequestReason,
+} from "./lib/snapshotMachine.ts";
 import { cn } from "./lib/utils.ts";
 
 const INITIAL_RAIL_STATE: RailState = {
@@ -85,52 +92,83 @@ function measureHostWidth(): number {
   return document.documentElement?.clientWidth || window.innerWidth || 0;
 }
 
+type WorkspaceSelection =
+  | { mode: "unsynced" }
+  | { mode: "auto" }
+  | { mode: "explicit"; path: string };
+
+function extractToolErrorMessage(result: unknown, fallback: string): string {
+  if (result && typeof result === "object" && "content" in result) {
+    const content = (result as { content?: unknown }).content;
+    if (Array.isArray(content)) {
+      for (const block of content) {
+        if (
+          block &&
+          typeof block === "object" &&
+          "type" in block &&
+          (block as { type?: unknown }).type === "text" &&
+          "text" in block &&
+          typeof (block as { text?: unknown }).text === "string"
+        ) {
+          const trimmed = (block as { text: string }).text.trim();
+          if (trimmed) return trimmed;
+        }
+      }
+    }
+  }
+  return fallback;
+}
+
 export function App() {
-  const [snapshot, setSnapshot] = useState<ContextSnapshot | null>(null);
-  const [selectedConversationId, setSelectedConversationId] = useState<string | null>(null);
-  const [selectedWorkspacePath, setSelectedWorkspacePath] = useState<string | null>(null);
+  const [snapState, setSnapState] = useState<SnapshotMachineSnapshot>(
+    () => snapshotMachine.initialState,
+  );
+  const [workspaceSelection, setWorkspaceSelection] = useState<WorkspaceSelection>({
+    mode: "unsynced",
+  });
   const [includeSubagents, setIncludeSubagents] = useState(false);
   const [attachedConversationId, setAttachedConversationId] = useState<string | null>(null);
   const [auxPaneOpenUnsupported, setAuxPaneOpenUnsupported] = useState(false);
   const [isWideMode, setIsWideMode] = useState(() => measureHostWidth() >= 760);
-  const [isRefreshing, setIsRefreshing] = useState(false);
-  const [refreshedFeedback, setRefreshedFeedback] = useState(false);
-  const [lastError, setLastError] = useState<string | null>(null);
   const [railState, setRailState] = useState<RailState>(INITIAL_RAIL_STATE);
   const [userToggledDrawers, setUserToggledDrawers] = useState<Record<string, boolean>>({});
   const [isScrubbing, setIsScrubbing] = useState(false);
 
+  const snapshot = snapState.context.snapshot;
+  const selectedConversationId = snapState.context.selectedConversationId;
+  const lastError = snapState.context.lastError;
+  const isRefreshing = isSnapshotRefreshing(snapState);
+  const refreshedFeedback = isSnapshotRefreshed(snapState);
+
   const searchInputRef = useRef<HTMLInputElement | null>(null);
-  const snapshotRef = useRef<ContextSnapshot | null>(null);
-  snapshotRef.current = snapshot;
-  const selectedConversationIdRef = useRef<string | null>(selectedConversationId);
-  selectedConversationIdRef.current = selectedConversationId;
-  const selectedWorkspacePathRef = useRef<string | null>(selectedWorkspacePath);
-  selectedWorkspacePathRef.current = selectedWorkspacePath;
+  const snapStateRef = useRef<SnapshotMachineSnapshot>(snapState);
+  snapStateRef.current = snapState;
+  const workspaceSelectionRef = useRef<WorkspaceSelection>(workspaceSelection);
+  workspaceSelectionRef.current = workspaceSelection;
   const includeSubagentsRef = useRef(includeSubagents);
   includeSubagentsRef.current = includeSubagents;
   const attachedConversationIdRef = useRef<string | null>(attachedConversationId);
   attachedConversationIdRef.current = attachedConversationId;
   const isWideModeRef = useRef(isWideMode);
   isWideModeRef.current = isWideMode;
-  const isRefreshingRef = useRef(isRefreshing);
-  isRefreshingRef.current = isRefreshing;
   const isScrubbingRef = useRef(isScrubbing);
   isScrubbingRef.current = isScrubbing;
   const railStateRef = useRef<RailState>(railState);
   railStateRef.current = railState;
 
-  const hasExplicitSelectionRef = useRef(false);
   const hasSyncedPrefsRef = useRef(false);
-  const hasHydratedDetailsRef = useRef(false);
-  const hydrateInFlightKeyRef = useRef<string | null>(null);
   const railLoadedRef = useRef(false);
-  const snapshotSeqRef = useRef(0);
   const railSeqRef = useRef(0);
   const inFlightCallsRef = useRef(0);
   const callQueueRef = useRef<(() => void)[]>([]);
-  const refreshDoneTimerRef = useRef<number | null>(null);
   const searchDebounceTimerRef = useRef<number | null>(null);
+
+  const dispatchSnapshot = useCallback((event: SnapshotMachineEvent): SnapshotMachineSnapshot => {
+    const [next] = snapshotMachine.transition(snapStateRef.current, event);
+    snapStateRef.current = next;
+    setSnapState(next);
+    return next;
+  }, []);
 
   const enqueueToolCall = useCallback(<T,>(fn: () => Promise<T>): Promise<T> => {
     return new Promise<T>((resolve, reject) => {
@@ -157,24 +195,30 @@ export function App() {
 
   const syncPreferencesFromSnapshot = useCallback((prefs: PreferencesPayload | undefined) => {
     if (!prefs) return;
+    const wasSynced = hasSyncedPrefsRef.current;
     hasSyncedPrefsRef.current = true;
-    if (selectedWorkspacePathRef.current === null && prefs.workspacePath) {
-      selectedWorkspacePathRef.current = prefs.workspacePath;
-      setSelectedWorkspacePath(prefs.workspacePath);
+    if (workspaceSelectionRef.current.mode === "unsynced") {
+      const nextWs: WorkspaceSelection = prefs.workspacePath
+        ? { mode: "explicit", path: prefs.workspacePath }
+        : { mode: "auto" };
+      workspaceSelectionRef.current = nextWs;
+      setWorkspaceSelection(nextWs);
     }
-    const nextInclude = Boolean(prefs.includeSubagents);
-    includeSubagentsRef.current = nextInclude;
-    setIncludeSubagents(nextInclude);
-    setRailState((prev) => {
-      if (!railLoadedRef.current) {
-        const nextKind: ListKindFilter = nextInclude ? "all" : "interactive";
-        return prev.kind === nextKind ? prev : { ...prev, kind: nextKind };
-      }
-      if (nextInclude && prev.kind === "interactive") {
-        return { ...prev, kind: "all" };
-      }
-      return prev;
-    });
+    if (!wasSynced) {
+      const nextInclude = Boolean(prefs.includeSubagents);
+      includeSubagentsRef.current = nextInclude;
+      setIncludeSubagents(nextInclude);
+      setRailState((prev) => {
+        if (!railLoadedRef.current) {
+          const nextKind: ListKindFilter = nextInclude ? "all" : "interactive";
+          return prev.kind === nextKind ? prev : { ...prev, kind: nextKind };
+        }
+        if (nextInclude && prev.kind === "interactive") {
+          return { ...prev, kind: "all" };
+        }
+        return prev;
+      });
+    }
   }, []);
 
   const {
@@ -187,51 +231,37 @@ export function App() {
     onAppCreated: (createdApp) => {
       createdApp.ontoolinput = (params) => {
         const args = params?.arguments;
-        if (args && typeof args.conversationId === "string" && args.conversationId) {
-          selectedConversationIdRef.current = args.conversationId;
-          setSelectedConversationId(args.conversationId);
-          hasExplicitSelectionRef.current = true;
-        } else {
-          hasExplicitSelectionRef.current = false;
-        }
+        const incomingConversationId =
+          args && typeof args.conversationId === "string" && args.conversationId
+            ? args.conversationId
+            : null;
+        dispatchSnapshot({ type: "HOST_TOOL_INPUT", conversationId: incomingConversationId });
         if (args && typeof args.workspacePath === "string" && args.workspacePath.trim()) {
           const trimmed = args.workspacePath.trim();
-          selectedWorkspacePathRef.current = trimmed;
-          setSelectedWorkspacePath(trimmed);
+          const nextWs: WorkspaceSelection = { mode: "explicit", path: trimmed };
+          workspaceSelectionRef.current = nextWs;
+          setWorkspaceSelection(nextWs);
         }
       };
 
       createdApp.ontoolresult = (result) => {
         if (isContextSnapshot(result?.structuredContent)) {
           const snap = result.structuredContent;
-          const curSnap = snapshotRef.current;
-          if (
-            !hasExplicitSelectionRef.current &&
-            hasHydratedDetailsRef.current &&
-            curSnap?.generatedAt &&
-            snap.generatedAt &&
-            snap.generatedAt <= curSnap.generatedAt
-          ) {
-            return;
+          const prevState = snapStateRef.current;
+          const prevId = prevState.context.selectedConversationId;
+          const nextState = dispatchSnapshot({ type: "HOST_TOOL_RESULT", snapshot: snap });
+          if (nextState !== prevState) {
+            const nextId = nextState.context.selectedConversationId;
+            if (prevId && nextId !== prevId && attachedConversationIdRef.current) {
+              setAttachedConversationId(null);
+            }
+            syncPreferencesFromSnapshot(snap.preferences);
           }
-
-          const prevId = selectedConversationIdRef.current;
-          const nextId = snap.selectedConversationId || prevId;
-          selectedConversationIdRef.current = nextId;
-          setSelectedConversationId(nextId);
-          if (prevId && nextId !== prevId && attachedConversationIdRef.current) {
-            setAttachedConversationId(null);
-          }
-
-          syncPreferencesFromSnapshot(snap.preferences);
-          setLastError(null);
-          setSnapshot(snap);
         }
       };
 
       createdApp.ontoolcancelled = () => {
-        setIsRefreshing(false);
-        setRefreshedFeedback(false);
+        dispatchSnapshot({ type: "HOST_TOOL_CANCELLED" });
       };
 
       createdApp.onhostcontextchanged = (ctx) => {
@@ -254,40 +284,58 @@ export function App() {
     Boolean(hostCaps?.updateModelContext || hostCaps?.message) && !auxPaneOpenUnsupported;
   const canCallServerTools = Boolean(hostCaps?.serverTools);
 
+  useEffect(() => {
+    if (snapState.value !== "spinning") return undefined;
+    const seq = snapState.context.seq;
+    const delayMs = Math.max(0, snapState.context.spinRemainingMs);
+    const timer = window.setTimeout(() => {
+      dispatchSnapshot({ type: "SPIN_FLOOR_DONE", seq });
+    }, delayMs);
+    return () => window.clearTimeout(timer);
+  }, [dispatchSnapshot, snapState.context.seq, snapState.context.spinRemainingMs, snapState.value]);
+
+  useEffect(() => {
+    if (snapState.value !== "refreshed") return undefined;
+    const seq = snapState.context.seq;
+    const timer = window.setTimeout(() => {
+      dispatchSnapshot({ type: "FEEDBACK_TIMEOUT", seq });
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [dispatchSnapshot, snapState.context.seq, snapState.value]);
+
+  useEffect(() => {
+    const announcement = snapState.context.lastAnnouncement;
+    if (announcement) {
+      announceStatus(announcement.message);
+    }
+  }, [snapState.context.lastAnnouncement]);
+
   const refreshSnapshot = useCallback(
     async (
       conversationId: string | null,
-      { silent = false, reason = "manual" }: { silent?: boolean; reason?: string } = {},
+      {
+        silent = false,
+        reason = "manual",
+      }: { silent?: boolean; reason?: SnapshotRequestReason } = {},
     ) => {
       if (!app || !isConnected || !app.getHostCapabilities()?.serverTools) return;
 
-      const isHydrate = reason === "hydrate";
-      const myHydrateKey = isHydrate ? conversationId || "__default__" : null;
-      if (isHydrate) {
-        hydrateInFlightKeyRef.current = myHydrateKey;
-      }
-
-      const mySeq = ++snapshotSeqRef.current;
-      isRefreshingRef.current = true;
-      setIsRefreshing(true);
+      const hydrateKey = reason === "hydrate" ? conversationId || "__default__" : null;
       const startedAt = performance.now();
-      if (!silent) {
-        setLastError(null);
-        if (refreshDoneTimerRef.current !== null) {
-          window.clearTimeout(refreshDoneTimerRef.current);
-          refreshDoneTimerRef.current = null;
-        }
-        setRefreshedFeedback(false);
-      }
-
-      let succeeded = false;
-      let errMsg: string | null = null;
-      let nextSnap: ContextSnapshot | null = null;
+      const startedState = dispatchSnapshot({
+        type: "START_REQUEST",
+        reason,
+        silent,
+        hydrateKey,
+      });
+      const mySeq = startedState.context.seq;
 
       try {
         const args: Record<string, unknown> = {};
         if (conversationId) args.conversationId = conversationId;
-        if (selectedWorkspacePathRef.current) args.workspacePath = selectedWorkspacePathRef.current;
+        if (workspaceSelectionRef.current.mode === "explicit") {
+          args.workspacePath = workspaceSelectionRef.current.path;
+        }
         if (hasSyncedPrefsRef.current) {
           args.includeSubagents = includeSubagentsRef.current;
         }
@@ -299,54 +347,47 @@ export function App() {
           }),
         );
 
-        if (mySeq !== snapshotSeqRef.current) return;
+        const spinRemainingMs = silent ? 0 : Math.max(0, 350 - (performance.now() - startedAt));
+        if (result?.isError) {
+          dispatchSnapshot({
+            type: "REQUEST_FAILED",
+            seq: mySeq,
+            message: extractToolErrorMessage(result, "Failed to refresh context snapshot"),
+            spinRemainingMs,
+          });
+          return;
+        }
 
         if (isContextSnapshot(result?.structuredContent)) {
-          nextSnap = result.structuredContent;
-          const nextId = nextSnap.selectedConversationId || selectedConversationIdRef.current;
-          selectedConversationIdRef.current = nextId;
-          setSelectedConversationId(nextId);
-          hasHydratedDetailsRef.current = true;
-          syncPreferencesFromSnapshot(nextSnap.preferences);
-          setLastError(null);
-          setSnapshot(nextSnap);
-          succeeded = true;
+          const nextState = dispatchSnapshot({
+            type: "REQUEST_SUCCEEDED",
+            seq: mySeq,
+            snapshot: result.structuredContent,
+            spinRemainingMs,
+          });
+          if (nextState.context.seq === mySeq) {
+            syncPreferencesFromSnapshot(result.structuredContent.preferences);
+          }
+          return;
         }
+
+        dispatchSnapshot({
+          type: "REQUEST_FAILED",
+          seq: mySeq,
+          message: "Invalid context snapshot response",
+          spinRemainingMs,
+        });
       } catch (err) {
-        if (mySeq !== snapshotSeqRef.current) return;
-        errMsg = err instanceof Error ? err.message : "Failed to refresh context snapshot";
-        setLastError(errMsg);
-      } finally {
-        if (mySeq === snapshotSeqRef.current) {
-          if (isHydrate && hydrateInFlightKeyRef.current === myHydrateKey) {
-            hydrateInFlightKeyRef.current = null;
-          }
-          if (!silent) {
-            const elapsed = performance.now() - startedAt;
-            if (elapsed < 350) {
-              await new Promise((r) => setTimeout(r, 350 - elapsed));
-            }
-          }
-          isRefreshingRef.current = false;
-          setIsRefreshing(false);
-          setRefreshedFeedback(!silent && succeeded);
-          if (!silent && succeeded) {
-            refreshDoneTimerRef.current = window.setTimeout(() => {
-              setRefreshedFeedback(false);
-            }, 900);
-            if (reason === "thread") {
-              const title = nextSnap?.current?.title ?? snapshotRef.current?.current?.title;
-              announceStatus(title ? `Switched to ${title}` : "Conversation updated");
-            } else if (reason !== "hydrate" && reason !== "prefs") {
-              announceStatus("Context metrics refreshed");
-            }
-          } else if (!silent && errMsg) {
-            announceStatus(`Refresh failed: ${errMsg}`);
-          }
-        }
+        const spinRemainingMs = silent ? 0 : Math.max(0, 350 - (performance.now() - startedAt));
+        dispatchSnapshot({
+          type: "REQUEST_FAILED",
+          seq: mySeq,
+          message: err instanceof Error ? err.message : "Failed to refresh context snapshot",
+          spinRemainingMs,
+        });
       }
     },
-    [app, enqueueToolCall, isConnected, syncPreferencesFromSnapshot],
+    [app, dispatchSnapshot, enqueueToolCall, isConnected, syncPreferencesFromSnapshot],
   );
 
   const refreshRail = useCallback(
@@ -400,17 +441,19 @@ export function App() {
             loadingMore: false,
           }));
 
+          const snapStateCur = snapStateRef.current;
+          const snapCtx = snapStateCur.context;
           if (
             !wasRailLoaded &&
-            !hasExplicitSelectionRef.current &&
-            !hydrateInFlightKeyRef.current &&
-            !isRefreshingRef.current &&
+            snapCtx.selectionSource === "default" &&
+            !snapCtx.hydrateInFlightKey &&
+            !isSnapshotRefreshing(snapStateCur) &&
             !curRail.query &&
             curRail.filter === "all" &&
             curRail.sort === "recent" &&
             data.items.length > 0 &&
             data.items[0] &&
-            selectedConversationIdRef.current !== data.items[0].conversationId
+            snapCtx.selectedConversationId !== data.items[0].conversationId
           ) {
             void refreshSnapshot(data.items[0].conversationId, {
               silent: true,
@@ -443,19 +486,24 @@ export function App() {
   // Hydrate initial snapshot & rail on connect
   useEffect(() => {
     if (!isConnected || !canCallServerTools) return;
-    const cur = snapshotRef.current?.current;
-    if (!snapshotRef.current) {
-      void refreshSnapshot(
-        hasExplicitSelectionRef.current ? selectedConversationIdRef.current : null,
-        {
-          silent: true,
-          reason: "hydrate",
-        },
-      );
+    const snapStateCur = snapStateRef.current;
+    const snapCtx = snapStateCur.context;
+    const cur = snapCtx.snapshot?.current;
+    if (!snapCtx.snapshot) {
+      if (snapCtx.hydrateInFlightKey === null && !isSnapshotRefreshing(snapStateCur)) {
+        void refreshSnapshot(
+          snapCtx.selectionSource !== "default" ? snapCtx.selectedConversationId : null,
+          {
+            silent: true,
+            reason: "hydrate",
+          },
+        );
+      }
     } else if (cur && cur.trajectory === undefined) {
-      const hydrateCid = hasExplicitSelectionRef.current ? selectedConversationIdRef.current : null;
+      const hydrateCid =
+        snapCtx.selectionSource !== "default" ? snapCtx.selectedConversationId : null;
       const nextKey = hydrateCid || "__default__";
-      if (hydrateInFlightKeyRef.current !== nextKey) {
+      if (snapCtx.hydrateInFlightKey !== nextKey) {
         void refreshSnapshot(hydrateCid, { silent: true, reason: "hydrate" });
       }
     }
@@ -507,10 +555,13 @@ export function App() {
     const timer = window.setInterval(() => {
       if (
         document.visibilityState === "visible" &&
-        !isRefreshingRef.current &&
+        !isSnapshotRefreshing(snapStateRef.current) &&
         !isScrubbingRef.current
       ) {
-        void refreshSnapshot(selectedConversationIdRef.current, { silent: true });
+        void refreshSnapshot(snapStateRef.current.context.selectedConversationId, {
+          silent: true,
+          reason: "poll",
+        });
         if (isWideModeRef.current) {
           void refreshRail({ silent: true, resetOffset: true });
         }
@@ -552,7 +603,7 @@ export function App() {
         !event.altKey
       ) {
         event.preventDefault();
-        void refreshSnapshot(selectedConversationIdRef.current, {
+        void refreshSnapshot(snapStateRef.current.context.selectedConversationId, {
           silent: false,
           reason: "manual",
         });
@@ -571,21 +622,33 @@ export function App() {
       {
         refreshSnap = true,
         refreshList = false,
-      }: { refreshSnap?: boolean; refreshList?: boolean } = {},
+        onError,
+      }: { refreshSnap?: boolean; refreshList?: boolean; onError?: () => void } = {},
     ) => {
       if (!app || !isConnected || !app.getHostCapabilities()?.serverTools) return;
       try {
-        await enqueueToolCall(() =>
+        const result = await enqueueToolCall(() =>
           app.callServerTool({
             name: "set_context_preferences",
             arguments: patch as Record<string, unknown>,
           }),
         );
+        if (result?.isError) {
+          const msg = extractToolErrorMessage(result, "Failed to save preference");
+          onError?.();
+          dispatchSnapshot({ type: "SET_ERROR", message: msg });
+          announceStatus(msg);
+          return;
+        }
       } catch (err) {
-        announceStatus(err instanceof Error ? err.message : "Failed to save preference");
+        const msg = err instanceof Error ? err.message : "Failed to save preference";
+        onError?.();
+        dispatchSnapshot({ type: "SET_ERROR", message: msg });
+        announceStatus(msg);
+        return;
       }
       if (refreshSnap) {
-        void refreshSnapshot(selectedConversationIdRef.current, {
+        void refreshSnapshot(snapStateRef.current.context.selectedConversationId, {
           silent: false,
           reason: "prefs",
         });
@@ -594,7 +657,7 @@ export function App() {
         void refreshRail({ silent: false, resetOffset: true });
       }
     },
-    [app, enqueueToolCall, isConnected, refreshRail, refreshSnapshot],
+    [app, dispatchSnapshot, enqueueToolCall, isConnected, refreshRail, refreshSnapshot],
   );
 
   const handleAttachContext = async () => {
@@ -688,15 +751,13 @@ export function App() {
   const handleSelectConversation = useCallback(
     (nextId: string) => {
       if (!nextId) return;
-      selectedConversationIdRef.current = nextId;
-      setSelectedConversationId(nextId);
-      hasExplicitSelectionRef.current = true;
+      dispatchSnapshot({ type: "USER_SELECT_CONVERSATION", conversationId: nextId });
       if (attachedConversationIdRef.current && attachedConversationIdRef.current !== nextId) {
         setAttachedConversationId(null);
       }
       void refreshSnapshot(nextId, { silent: false, reason: "thread" });
     },
-    [refreshSnapshot],
+    [dispatchSnapshot, refreshSnapshot],
   );
 
   const threadSelectItems = useMemo<SelectItemOption[]>(() => {
@@ -757,14 +818,28 @@ export function App() {
         }}
         onKindChange={(nextKind) => {
           if (nextKind === "interactive" || nextKind === "all") {
+            const prevInclude = includeSubagentsRef.current;
             const nextInclude = nextKind === "all";
-            if (includeSubagents !== nextInclude) {
+            if (prevInclude !== nextInclude) {
               includeSubagentsRef.current = nextInclude;
               setIncludeSubagents(nextInclude);
               hasSyncedPrefsRef.current = true;
               void savePrefsAndRefresh(
                 { includeSubagents: nextInclude },
-                { refreshSnap: true, refreshList: false },
+                {
+                  refreshSnap: true,
+                  refreshList: false,
+                  onError: () => {
+                    if (includeSubagentsRef.current === nextInclude) {
+                      includeSubagentsRef.current = prevInclude;
+                      setIncludeSubagents(prevInclude);
+                      const rollbackKind: ListKindFilter = prevInclude ? "all" : "interactive";
+                      setRailState((prev) =>
+                        prev.kind === nextKind ? { ...prev, kind: rollbackKind } : prev,
+                      );
+                    }
+                  },
+                },
               );
             }
           }
@@ -796,11 +871,37 @@ export function App() {
             <div className="header-actions">
               <WorkspacePicker
                 inventory={inventory}
-                selectedWorkspacePath={selectedWorkspacePath}
+                selectedWorkspacePath={
+                  workspaceSelection.mode === "unsynced"
+                    ? undefined
+                    : workspaceSelection.mode === "explicit"
+                      ? workspaceSelection.path
+                      : null
+                }
                 onSelectWorkspace={(nextWs) => {
-                  selectedWorkspacePathRef.current = nextWs;
-                  setSelectedWorkspacePath(nextWs);
-                  void savePrefsAndRefresh({ workspacePath: nextWs }, { refreshSnap: true });
+                  const prevSelection = workspaceSelectionRef.current;
+                  const nextSelection: WorkspaceSelection = nextWs
+                    ? { mode: "explicit", path: nextWs }
+                    : { mode: "auto" };
+                  workspaceSelectionRef.current = nextSelection;
+                  setWorkspaceSelection(nextSelection);
+                  void savePrefsAndRefresh(
+                    { workspacePath: nextWs },
+                    {
+                      refreshSnap: true,
+                      onError: () => {
+                        const cur = workspaceSelectionRef.current;
+                        const stillOptimistic =
+                          nextSelection.mode === "auto"
+                            ? cur.mode === "auto"
+                            : cur.mode === "explicit" && cur.path === nextSelection.path;
+                        if (stillOptimistic) {
+                          workspaceSelectionRef.current = prevSelection;
+                          setWorkspaceSelection(prevSelection);
+                        }
+                      },
+                    },
+                  );
                   announceStatus(nextWs ? `Workspace set to ${nextWs}` : "Workspace set to Auto");
                 }}
               />
@@ -846,7 +947,7 @@ export function App() {
                 title="Refresh (r)"
                 aria-disabled={isRefreshing ? "true" : undefined}
                 onClick={() => {
-                  void refreshSnapshot(selectedConversationIdRef.current, {
+                  void refreshSnapshot(snapStateRef.current.context.selectedConversationId, {
                     silent: false,
                     reason: "manual",
                   });
@@ -906,6 +1007,7 @@ export function App() {
                   type="checkbox"
                   checked={includeSubagents}
                   onChange={(e) => {
+                    const prevInclude = includeSubagentsRef.current;
                     const nextInclude = e.currentTarget.checked;
                     includeSubagentsRef.current = nextInclude;
                     setIncludeSubagents(nextInclude);
@@ -914,7 +1016,22 @@ export function App() {
                     setRailState((prev) => ({ ...prev, kind: nextKind }));
                     void savePrefsAndRefresh(
                       { includeSubagents: nextInclude },
-                      { refreshSnap: true, refreshList: true },
+                      {
+                        refreshSnap: true,
+                        refreshList: true,
+                        onError: () => {
+                          if (includeSubagentsRef.current === nextInclude) {
+                            includeSubagentsRef.current = prevInclude;
+                            setIncludeSubagents(prevInclude);
+                            const rollbackKind: ListKindFilter = prevInclude
+                              ? "all"
+                              : "interactive";
+                            setRailState((prev) =>
+                              prev.kind === nextKind ? { ...prev, kind: rollbackKind } : prev,
+                            );
+                          }
+                        },
+                      },
                     );
                   }}
                 />
