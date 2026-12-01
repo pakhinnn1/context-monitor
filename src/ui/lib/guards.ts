@@ -1,9 +1,4 @@
-import {
-  SCHEMA_VERSION,
-  type ContextSnapshot,
-  type ConversationListResponse,
-  type PreferencesPayload,
-} from "../../contracts.ts";
+import { SCHEMA_VERSION, type ContextSnapshot, type PreferencesPayload } from "../../contracts.ts";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -16,16 +11,6 @@ export function isContextSnapshot(value: unknown): value is ContextSnapshot {
     typeof value.generatedAt === "string" &&
     Array.isArray(value.conversations) &&
     isRecord(value.inventory)
-  );
-}
-
-export function isConversationListResponse(value: unknown): value is ConversationListResponse {
-  if (!isRecord(value)) return false;
-  return (
-    value.schemaVersion === SCHEMA_VERSION &&
-    isRecord(value.fleet) &&
-    Array.isArray(value.items) &&
-    typeof value.totalMatching === "number"
   );
 }
 

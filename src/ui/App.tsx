@@ -6,16 +6,9 @@ import {
 import { useApp, useHostStyles } from "@modelcontextprotocol/ext-apps/react";
 import { Info, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type {
-  ConversationFilter,
-  ConversationSort,
-  ListKindFilter,
-  PreferencesPatch,
-  PreferencesPayload,
-} from "../contracts.ts";
+import type { PreferencesPatch, PreferencesPayload } from "../contracts.ts";
 import { InspectorDrawers, type DrawerId } from "./components/InspectorDrawers.tsx";
 import { SkeletonShell } from "./components/SkeletonShell.tsx";
-import { ThreadRail, type RailState } from "./components/ThreadRail.tsx";
 import { UsageSummary } from "./components/UsageSummary.tsx";
 import { WorkspacePicker } from "./components/WorkspacePicker.tsx";
 import { Alert, AlertDescription } from "./components/ui/alert.tsx";
@@ -32,11 +25,7 @@ import {
 } from "./components/ui/select.tsx";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./components/ui/tooltip.tsx";
 import { formatAttachedContextSummary, formatRelativeTime } from "./format.ts";
-import {
-  ToggleAuxPaneResultSchema,
-  isContextSnapshot,
-  isConversationListResponse,
-} from "./lib/guards.ts";
+import { ToggleAuxPaneResultSchema, isContextSnapshot } from "./lib/guards.ts";
 import {
   isSnapshotRefreshed,
   isSnapshotRefreshing,
@@ -46,22 +35,6 @@ import {
   type SnapshotRequestReason,
 } from "./lib/snapshotMachine.ts";
 import { cn } from "./lib/utils.ts";
-
-const INITIAL_RAIL_STATE: RailState = {
-  query: "",
-  kind: "interactive",
-  filter: "all",
-  sort: "recent",
-  offset: 0,
-  limit: 35,
-  items: [],
-  fleet: null,
-  totalMatching: 0,
-  hasMore: false,
-  loading: false,
-  loadingMore: false,
-  error: null,
-};
 
 function syncDocumentTheme(ctx: McpUiHostContext | null | undefined) {
   if (!ctx) return;
@@ -83,13 +56,6 @@ function announceStatus(message: string) {
   requestAnimationFrame(() => {
     statusLiveEl.textContent = message;
   });
-}
-
-function measureHostWidth(): number {
-  const host = document.getElementById("app");
-  const rectWidth = host?.getBoundingClientRect?.().width || 0;
-  if (rectWidth > 0) return rectWidth;
-  return document.documentElement?.clientWidth || window.innerWidth || 0;
 }
 
 type WorkspaceSelection =
@@ -129,18 +95,14 @@ export function App() {
   const [includeSubagents, setIncludeSubagents] = useState(false);
   const [attachedConversationId, setAttachedConversationId] = useState<string | null>(null);
   const [auxPaneOpenUnsupported, setAuxPaneOpenUnsupported] = useState(false);
-  const [isWideMode, setIsWideMode] = useState(() => measureHostWidth() >= 760);
-  const [railState, setRailState] = useState<RailState>(INITIAL_RAIL_STATE);
   const [userToggledDrawers, setUserToggledDrawers] = useState<Record<string, boolean>>({});
   const [isScrubbing, setIsScrubbing] = useState(false);
 
   const snapshot = snapState.context.snapshot;
-  const selectedConversationId = snapState.context.selectedConversationId;
   const lastError = snapState.context.lastError;
   const isRefreshing = isSnapshotRefreshing(snapState);
   const refreshedFeedback = isSnapshotRefreshed(snapState);
 
-  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const snapStateRef = useRef<SnapshotMachineSnapshot>(snapState);
   snapStateRef.current = snapState;
   const workspaceSelectionRef = useRef<WorkspaceSelection>(workspaceSelection);
@@ -149,19 +111,12 @@ export function App() {
   includeSubagentsRef.current = includeSubagents;
   const attachedConversationIdRef = useRef<string | null>(attachedConversationId);
   attachedConversationIdRef.current = attachedConversationId;
-  const isWideModeRef = useRef(isWideMode);
-  isWideModeRef.current = isWideMode;
   const isScrubbingRef = useRef(isScrubbing);
   isScrubbingRef.current = isScrubbing;
-  const railStateRef = useRef<RailState>(railState);
-  railStateRef.current = railState;
 
   const hasSyncedPrefsRef = useRef(false);
-  const railLoadedRef = useRef(false);
-  const railSeqRef = useRef(0);
   const inFlightCallsRef = useRef(0);
   const callQueueRef = useRef<(() => void)[]>([]);
-  const searchDebounceTimerRef = useRef<number | null>(null);
 
   const dispatchSnapshot = useCallback((event: SnapshotMachineEvent): SnapshotMachineSnapshot => {
     const [next] = snapshotMachine.transition(snapStateRef.current, event);
@@ -208,16 +163,6 @@ export function App() {
       const nextInclude = Boolean(prefs.includeSubagents);
       includeSubagentsRef.current = nextInclude;
       setIncludeSubagents(nextInclude);
-      setRailState((prev) => {
-        if (!railLoadedRef.current) {
-          const nextKind: ListKindFilter = nextInclude ? "all" : "interactive";
-          return prev.kind === nextKind ? prev : { ...prev, kind: nextKind };
-        }
-        if (nextInclude && prev.kind === "interactive") {
-          return { ...prev, kind: "all" };
-        }
-        return prev;
-      });
     }
   }, []);
 
@@ -390,100 +335,7 @@ export function App() {
     [app, dispatchSnapshot, enqueueToolCall, isConnected, syncPreferencesFromSnapshot],
   );
 
-  const refreshRail = useCallback(
-    async (
-      { silent = false, resetOffset = true }: { silent?: boolean; resetOffset?: boolean } = {},
-      overrides: Partial<Pick<RailState, "query" | "kind" | "filter" | "sort">> = {},
-    ) => {
-      if (!app || !isConnected || !app.getHostCapabilities()?.serverTools) return;
-
-      const curRail = { ...railStateRef.current, ...overrides };
-      const wasRailLoaded = railLoadedRef.current;
-      const mySeq = ++railSeqRef.current;
-      const nextOffset = resetOffset ? 0 : curRail.items.length;
-
-      setRailState((prev) => ({
-        ...prev,
-        ...overrides,
-        loading: resetOffset ? !silent || prev.items.length === 0 : prev.loading,
-        loadingMore: !resetOffset,
-        error: null,
-      }));
-
-      try {
-        const result = await enqueueToolCall(() =>
-          app.callServerTool({
-            name: "list_conversations",
-            arguments: {
-              query: curRail.query,
-              kind: curRail.kind,
-              filter: curRail.filter,
-              sort: curRail.sort,
-              offset: nextOffset,
-              limit: curRail.limit,
-            },
-          }),
-        );
-
-        if (mySeq !== railSeqRef.current) return;
-
-        if (isConversationListResponse(result?.structuredContent)) {
-          const data = result.structuredContent;
-          railLoadedRef.current = true;
-          setRailState((prev) => ({
-            ...prev,
-            fleet: data.fleet,
-            totalMatching: data.totalMatching,
-            hasMore: Boolean(data.hasMore),
-            offset: nextOffset,
-            items: resetOffset ? data.items : [...prev.items, ...data.items],
-            loading: false,
-            loadingMore: false,
-          }));
-
-          const snapStateCur = snapStateRef.current;
-          const snapCtx = snapStateCur.context;
-          if (
-            !wasRailLoaded &&
-            snapCtx.selectionSource === "default" &&
-            !snapCtx.hydrateInFlightKey &&
-            !isSnapshotRefreshing(snapStateCur) &&
-            !curRail.query &&
-            curRail.filter === "all" &&
-            curRail.sort === "recent" &&
-            data.items.length > 0 &&
-            data.items[0] &&
-            snapCtx.selectedConversationId !== data.items[0].conversationId
-          ) {
-            void refreshSnapshot(data.items[0].conversationId, {
-              silent: true,
-              reason: "hydrate",
-            });
-          }
-        }
-      } catch (err) {
-        if (mySeq !== railSeqRef.current) return;
-        const message = err instanceof Error ? err.message : "Failed to load conversations";
-        setRailState((prev) => ({
-          ...prev,
-          loading: false,
-          loadingMore: false,
-          error: message,
-        }));
-      } finally {
-        if (mySeq === railSeqRef.current) {
-          setRailState((prev) =>
-            prev.loading || prev.loadingMore
-              ? { ...prev, loading: false, loadingMore: false }
-              : prev,
-          );
-        }
-      }
-    },
-    [app, enqueueToolCall, isConnected, refreshSnapshot],
-  );
-
-  // Hydrate initial snapshot & rail on connect
+  // Hydrate initial snapshot on connect
   useEffect(() => {
     if (!isConnected || !canCallServerTools) return;
     const snapStateCur = snapStateRef.current;
@@ -507,10 +359,7 @@ export function App() {
         void refreshSnapshot(hydrateCid, { silent: true, reason: "hydrate" });
       }
     }
-    if (isWideModeRef.current && !railLoadedRef.current) {
-      void refreshRail({ silent: true, resetOffset: true });
-    }
-  }, [canCallServerTools, isConnected, refreshRail, refreshSnapshot, snapshot]);
+  }, [canCallServerTools, isConnected, refreshSnapshot, snapshot]);
 
   // Clear aria-busy on #app once mounted data or error exists
   useEffect(() => {
@@ -520,34 +369,6 @@ export function App() {
       host.removeAttribute("aria-busy");
     }
   }, [connectError, lastError, snapshot]);
-
-  // ResizeObserver for 760px dual-surface threshold
-  useEffect(() => {
-    const host = document.getElementById("app");
-    const updateWidth = (width: number) => {
-      if (!width || width <= 0) return;
-      const nextWide = width >= 760;
-      if (nextWide !== isWideModeRef.current) {
-        isWideModeRef.current = nextWide;
-        setIsWideMode(nextWide);
-        if (nextWide && !railLoadedRef.current && isConnected) {
-          void refreshRail({ silent: true, resetOffset: true });
-        }
-      }
-    };
-
-    updateWidth(measureHostWidth());
-    if (host && typeof ResizeObserver === "function") {
-      const ro = new ResizeObserver((entries) => {
-        for (const entry of entries) {
-          updateWidth(entry.contentRect.width);
-        }
-      });
-      ro.observe(host);
-      return () => ro.disconnect();
-    }
-    return undefined;
-  }, [isConnected, refreshRail]);
 
   // 15-second visibility-gated polling
   useEffect(() => {
@@ -562,15 +383,12 @@ export function App() {
           silent: true,
           reason: "poll",
         });
-        if (isWideModeRef.current) {
-          void refreshRail({ silent: true, resetOffset: true });
-        }
       }
     }, 15_000);
     return () => window.clearInterval(timer);
-  }, [isConnected, refreshRail, refreshSnapshot]);
+  }, [isConnected, refreshSnapshot]);
 
-  // Global IME-safe keyboard shortcuts ('/' search, 'r' refresh)
+  // Global IME-safe keyboard shortcut ('r' refresh)
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing || event.keyCode === 229) return;
@@ -579,21 +397,6 @@ export function App() {
         active instanceof HTMLInputElement ||
         active instanceof HTMLTextAreaElement ||
         active instanceof HTMLSelectElement;
-
-      if (
-        event.key === "/" &&
-        !inTextControl &&
-        !event.metaKey &&
-        !event.ctrlKey &&
-        !event.altKey
-      ) {
-        if (isWideModeRef.current && searchInputRef.current) {
-          event.preventDefault();
-          searchInputRef.current.focus();
-          searchInputRef.current.select();
-        }
-        return;
-      }
 
       if (
         (event.key === "r" || event.key === "R") &&
@@ -607,23 +410,16 @@ export function App() {
           silent: false,
           reason: "manual",
         });
-        if (isWideModeRef.current) {
-          void refreshRail({ silent: false, resetOffset: true });
-        }
       }
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [refreshRail, refreshSnapshot]);
+  }, [refreshSnapshot]);
 
   const savePrefsAndRefresh = useCallback(
     async (
       patch: PreferencesPatch,
-      {
-        refreshSnap = true,
-        refreshList = false,
-        onError,
-      }: { refreshSnap?: boolean; refreshList?: boolean; onError?: () => void } = {},
+      { refreshSnap = true, onError }: { refreshSnap?: boolean; onError?: () => void } = {},
     ) => {
       if (!app || !isConnected || !app.getHostCapabilities()?.serverTools) return;
       try {
@@ -653,11 +449,8 @@ export function App() {
           reason: "prefs",
         });
       }
-      if (refreshList && isWideModeRef.current) {
-        void refreshRail({ silent: false, resetOffset: true });
-      }
     },
-    [app, dispatchSnapshot, enqueueToolCall, isConnected, refreshRail, refreshSnapshot],
+    [app, dispatchSnapshot, enqueueToolCall, isConnected, refreshSnapshot],
   );
 
   const handleAttachContext = async () => {
@@ -729,19 +522,8 @@ export function App() {
   };
 
   const isDrawerOpen = useCallback(
-    (drawerId: DrawerId): boolean => {
-      if (drawerId in userToggledDrawers) {
-        return Boolean(userToggledDrawers[drawerId]);
-      }
-      if (
-        isWideMode &&
-        (drawerId === "trajectory" || drawerId === "top-tools" || drawerId === "artifacts")
-      ) {
-        return true;
-      }
-      return false;
-    },
-    [isWideMode, userToggledDrawers],
+    (drawerId: DrawerId): boolean => Boolean(userToggledDrawers[drawerId]),
+    [userToggledDrawers],
   );
 
   const handleToggleDrawer = useCallback((drawerId: DrawerId, open: boolean) => {
@@ -797,66 +579,6 @@ export function App() {
 
   return (
     <div className="shell">
-      <ThreadRail
-        railState={railState}
-        selectedConversationId={selectedConversationId}
-        searchInputRef={searchInputRef}
-        onSearchChange={(query) => {
-          setRailState((prev) => ({ ...prev, query }));
-          if (searchDebounceTimerRef.current !== null) {
-            window.clearTimeout(searchDebounceTimerRef.current);
-          }
-          searchDebounceTimerRef.current = window.setTimeout(() => {
-            void refreshRail({ silent: false, resetOffset: true }, { query });
-          }, 180);
-        }}
-        onClearSearch={() => {
-          if (searchDebounceTimerRef.current !== null) {
-            window.clearTimeout(searchDebounceTimerRef.current);
-          }
-          void refreshRail({ silent: false, resetOffset: true }, { query: "" });
-        }}
-        onKindChange={(nextKind) => {
-          if (nextKind === "interactive" || nextKind === "all") {
-            const prevInclude = includeSubagentsRef.current;
-            const nextInclude = nextKind === "all";
-            if (prevInclude !== nextInclude) {
-              includeSubagentsRef.current = nextInclude;
-              setIncludeSubagents(nextInclude);
-              hasSyncedPrefsRef.current = true;
-              void savePrefsAndRefresh(
-                { includeSubagents: nextInclude },
-                {
-                  refreshSnap: true,
-                  refreshList: false,
-                  onError: () => {
-                    if (includeSubagentsRef.current === nextInclude) {
-                      includeSubagentsRef.current = prevInclude;
-                      setIncludeSubagents(prevInclude);
-                      const rollbackKind: ListKindFilter = prevInclude ? "all" : "interactive";
-                      setRailState((prev) =>
-                        prev.kind === nextKind ? { ...prev, kind: rollbackKind } : prev,
-                      );
-                    }
-                  },
-                },
-              );
-            }
-          }
-          void refreshRail({ silent: false, resetOffset: true }, { kind: nextKind });
-        }}
-        onSortChange={(sort: ConversationSort) => {
-          void refreshRail({ silent: false, resetOffset: true }, { sort });
-        }}
-        onFilterChange={(filter: ConversationFilter) => {
-          void refreshRail({ silent: false, resetOffset: true }, { filter });
-        }}
-        onSelectConversation={handleSelectConversation}
-        onLoadMore={() => {
-          void refreshRail({ silent: false, resetOffset: false });
-        }}
-      />
-
       <section className="inspector" id="inspector">
         <div className="inspector-inner">
           <header className="header">
@@ -951,9 +673,6 @@ export function App() {
                     silent: false,
                     reason: "manual",
                   });
-                  if (isWideMode) {
-                    void refreshRail({ silent: false, resetOffset: true });
-                  }
                 }}
               >
                 <RefreshCw aria-hidden="true" />
@@ -1012,23 +731,14 @@ export function App() {
                     includeSubagentsRef.current = nextInclude;
                     setIncludeSubagents(nextInclude);
                     hasSyncedPrefsRef.current = true;
-                    const nextKind: ListKindFilter = nextInclude ? "all" : "interactive";
-                    setRailState((prev) => ({ ...prev, kind: nextKind }));
                     void savePrefsAndRefresh(
                       { includeSubagents: nextInclude },
                       {
                         refreshSnap: true,
-                        refreshList: true,
                         onError: () => {
                           if (includeSubagentsRef.current === nextInclude) {
                             includeSubagentsRef.current = prevInclude;
                             setIncludeSubagents(prevInclude);
-                            const rollbackKind: ListKindFilter = prevInclude
-                              ? "all"
-                              : "interactive";
-                            setRailState((prev) =>
-                              prev.kind === nextKind ? { ...prev, kind: rollbackKind } : prev,
-                            );
                           }
                         },
                       },

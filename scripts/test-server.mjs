@@ -57,7 +57,6 @@ async function runLiveSmokeTests() {
     const toolsRes = await client.listTools();
     const openTool = toolsRes.tools.find((t) => t.name === "open_context_monitor");
     const snapTool = toolsRes.tools.find((t) => t.name === "get_context_snapshot");
-    const listTool = toolsRes.tools.find((t) => t.name === "list_conversations");
     const prefsTool = toolsRes.tools.find((t) => t.name === "set_context_preferences");
 
     assert.ok(openTool, "open_context_monitor tool missing");
@@ -70,8 +69,8 @@ async function runLiveSmokeTests() {
     assert.ok(Array.isArray(entrypoints), "entrypoints array missing");
     assert.deepEqual(
       entrypoints.map((e) => e.type),
-      ["aux_pane", "global"],
-      "expected aux_pane and global entrypoints",
+      ["aux_pane"],
+      "expected aux_pane entrypoint",
     );
     assert.ok(
       openTool.inputSchema?.properties?.workspacePath,
@@ -97,12 +96,6 @@ async function runLiveSmokeTests() {
       "get_context_snapshot missing includeSubagents parameter",
     );
 
-    assert.ok(listTool, "list_conversations tool missing");
-    assert.deepEqual(
-      listTool._meta?.ui?.visibility,
-      ["app"],
-      "list_conversations must have visibility ['app']",
-    );
     assert.ok(prefsTool, "set_context_preferences tool missing");
     assert.deepEqual(
       prefsTool._meta?.ui?.visibility,
@@ -128,7 +121,7 @@ async function runLiveSmokeTests() {
     );
     assert.ok(Buffer.byteLength(item.text, "utf8") < 10 * 1024 * 1024, "HTML exceeds 10 MiB limit");
 
-    // 3. Call open_context_monitor with empty {} (simulating sidebar / aux_pane launch)
+    // 3. Call open_context_monitor with empty {} (simulating aux_pane launch)
     const openRes = await client.callTool({
       name: "open_context_monitor",
       arguments: {},
@@ -205,25 +198,6 @@ async function runLiveSmokeTests() {
         );
       }
     }
-
-    // 5. Verify list_conversations on live local corpus under < 1 MiB
-    const listRes = await client.callTool({
-      name: "list_conversations",
-      arguments: { limit: 35 },
-    });
-    assert.ok(!listRes.isError, "list_conversations returned isError");
-    const listData = listRes.structuredContent;
-    assert.equal(listData.schemaVersion, 2);
-    assert.equal(listData.fleet?.fleetScope, "interactive");
-    assert.ok(Array.isArray(listData.items), "list_conversations items must be an array");
-    const listBytes = Buffer.byteLength(JSON.stringify(listRes), "utf8");
-    assert.ok(
-      listBytes < 1024 * 1024,
-      `list_conversations CallToolResult exceeds 1 MiB (${listBytes} bytes)`,
-    );
-    console.log(
-      `Verified list_conversations: ${listData.fleet.interactiveCount} interactive / ${listData.fleet.totalTracked} tracked (${(listBytes / 1024).toFixed(1)} KiB)`,
-    );
 
     console.log("--- Sample tool text output ---");
     console.log(openRes.content[0].text);
@@ -462,7 +436,7 @@ async function runPreferencesAndFleetServerTests() {
   };
 
   try {
-    // 1. Persist preferences with --data-dir and test list_conversations
+    // 1. Persist preferences with --data-dir
     const c1 = await connectWithArgs([serverEntry, `--data-dir=${dataDir}`]);
     try {
       const setRes = await c1.callTool({
@@ -490,16 +464,6 @@ async function runPreferencesAndFleetServerTests() {
       assert.equal(openRes.structuredContent.preferences.includeSubagents, true);
       assert.equal(openRes.structuredContent.conversations.length, 2);
       assert.equal(openRes.structuredContent.inventory.knownWorkspaces.length, 1);
-
-      const listRes = await c1.callTool({
-        name: "list_conversations",
-        arguments: { kind: "all", filter: "all", sort: "tokens_desc", offset: 0, limit: 1 },
-      });
-      assert.equal(listRes.structuredContent.totalMatching, 2);
-      assert.equal(listRes.structuredContent.hasMore, true);
-      assert.equal(listRes.structuredContent.items[0].conversationId, "inter-1");
-      assert.equal(listRes.structuredContent.fleet.highUsageInteractiveCount, 1);
-      assert.ok(Buffer.byteLength(JSON.stringify(listRes), "utf8") < 1024 * 1024);
     } finally {
       await c1.close();
     }
@@ -603,7 +567,7 @@ async function runPreferencesAndFleetServerTests() {
     }
 
     console.log(
-      "Verified preferences persistence across restart, fleet list_conversations, unexpanded ${PLUGIN_DATA} fallback, and concurrent preference snapshot parity!",
+      "Verified preferences persistence across restart, unexpanded ${PLUGIN_DATA} fallback, and concurrent preference snapshot parity!",
     );
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });

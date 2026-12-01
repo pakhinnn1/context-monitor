@@ -1,9 +1,6 @@
 export const SCHEMA_VERSION = 2 as const;
 
 export type ConversationKind = "interactive" | "subagent" | "background";
-export type ListKindFilter = ConversationKind | "all";
-export type ConversationFilter = "all" | "high_usage" | "checkpointed" | "running";
-export type ConversationSort = "recent" | "usage_desc" | "tokens_desc" | "checkpoints_desc";
 
 export type WorkspaceSource = "arg" | "project_id" | "mcp_roots" | "saved" | "none";
 
@@ -242,28 +239,6 @@ export interface ContextSnapshot {
   conversations: ConversationSummary[];
   inventory: LocalInventory;
   preferences?: PreferencesPayload;
-}
-
-export interface FleetSummary {
-  totalTracked: number;
-  interactiveCount: number;
-  nonInteractiveCount: number;
-  highUsageInteractiveCount: number;
-  checkpointedInteractiveCount: number;
-  runningCount: number;
-  fleetScope: "interactive";
-}
-
-export interface ConversationListResponse {
-  schemaVersion: typeof SCHEMA_VERSION;
-  generatedAt: string;
-  serviceStatus: ServiceStatus;
-  fleet: FleetSummary;
-  totalMatching: number;
-  offset: number;
-  limit: number;
-  hasMore: boolean;
-  items: ConversationSummary[];
 }
 
 export interface AnalyzerPaths {

@@ -480,7 +480,7 @@ describe("App Rank 1 characterization", () => {
     vi.unstubAllGlobals();
   });
 
-  it("hydrates silently on connect, renders thread title and model, and clears aria-busy", async () => {
+  it("hydrates silently on connect, renders thread title, model, single-column grid, and clears aria-busy", async () => {
     const snapA = makeTwoThreadSnapshot("conv-a");
     currentFakeApp.callServerTool.mockResolvedValue({ structuredContent: snapA });
 
@@ -490,6 +490,9 @@ describe("App Rank 1 characterization", () => {
     });
     await flushEffects();
 
+    expect(container.querySelector("#thread-rail")).toBeNull();
+    expect(container.querySelector("#thread-select")).toBeTruthy();
+    expect(container.querySelector('[data-slot="context-grid"]')).toBeTruthy();
     expect(container.querySelector(".header-thread-title")?.textContent).toBe("Thread A");
     expect(container.querySelector('[data-slot="meta-model"]')?.textContent).toBe("Gemini 4 Neon");
     expect(document.getElementById("app")?.hasAttribute("aria-busy")).toBe(false);
@@ -525,8 +528,7 @@ describe("App Rank 1 characterization", () => {
       generatedAt: "2026-12-01T10:00:10.000Z",
     });
     currentFakeApp.callServerTool.mockImplementation(
-      async ({ name, arguments: args }: { name: string; arguments?: Record<string, unknown> }) => {
-        if (name === "list_conversations") return { structuredContent: {} };
+      async ({ arguments: args }: { name: string; arguments?: Record<string, unknown> }) => {
         if (args?.conversationId === "conv-b") return { structuredContent: hydratedSnapB };
         return { structuredContent: snapA };
       },
@@ -658,8 +660,7 @@ describe("App Rank 1 invariant regressions", () => {
     });
 
     let snapCallIdx = 0;
-    currentFakeApp.callServerTool.mockImplementation(({ name }: { name: string }) => {
-      if (name === "list_conversations") return Promise.resolve({ structuredContent: {} });
+    currentFakeApp.callServerTool.mockImplementation(() => {
       snapCallIdx += 1;
       if (snapCallIdx === 1) return deferredHydrate.promise;
       return Promise.resolve({ structuredContent: snapB });
@@ -718,8 +719,7 @@ describe("App Rank 1 invariant regressions", () => {
     const deferredReq2 = createDeferred<{ structuredContent: ContextSnapshot }>();
 
     currentFakeApp.callServerTool.mockImplementation(
-      ({ name, arguments: args }: { name: string; arguments?: Record<string, unknown> }) => {
-        if (name === "list_conversations") return Promise.resolve({ structuredContent: {} });
+      ({ arguments: args }: { name: string; arguments?: Record<string, unknown> }) => {
         if (args?.conversationId === "conv-b") {
           return deferredReq2.promise;
         }
@@ -763,8 +763,7 @@ describe("App Rank 1 invariant regressions", () => {
     const deferredManual = createDeferred<{ structuredContent: ContextSnapshot }>();
 
     let snapCallIdx = 0;
-    currentFakeApp.callServerTool.mockImplementation(({ name }: { name: string }) => {
-      if (name === "list_conversations") return Promise.resolve({ structuredContent: {} });
+    currentFakeApp.callServerTool.mockImplementation(() => {
       snapCallIdx += 1;
       if (snapCallIdx === 1) return Promise.resolve({ structuredContent: snapA });
       return deferredManual.promise;
@@ -795,8 +794,7 @@ describe("App Rank 1 invariant regressions", () => {
   it("R1-4 ToolIsErrorSetsLastError: surfaces lastError when get_context_snapshot resolves isError: true", async () => {
     const snapA = makeTwoThreadSnapshot("conv-a");
     let snapCallIdx = 0;
-    currentFakeApp.callServerTool.mockImplementation(async ({ name }: { name: string }) => {
-      if (name === "list_conversations") return { structuredContent: {} };
+    currentFakeApp.callServerTool.mockImplementation(async () => {
       snapCallIdx += 1;
       if (snapCallIdx === 1) return { structuredContent: snapA };
       return {
