@@ -5,6 +5,7 @@ import path from "node:path";
 import os from "node:os";
 import { assertAppHtmlSize, MAX_APP_HTML_BYTES } from "./build.mjs";
 import { assertVersionParity } from "./lib/runtime-stage.mjs";
+import { createContextMonitorServer } from "../src/server.ts";
 import { syncPlugin, validateSyncTarget } from "./sync-plugin.mjs";
 import { scanTextForPrivacy, runPrivacyScan } from "./check-privacy.mjs";
 import { validateReleaseZipEntries } from "./package-release.mjs";
@@ -47,12 +48,12 @@ function createSyncedFixture(rootDir, version = "0.2.0") {
   fs.writeFileSync(path.join(rootDir, "dist", "app.html"), "<html></html>");
   fs.writeFileSync(path.join(rootDir, "dist", "server.mjs"), "// server\n");
   fs.writeFileSync(
-    path.join(rootDir, "src", "server.mjs"),
+    path.join(rootDir, "src", "server.ts"),
     `const server = new McpServer({ name: "context-monitor", version: "${version}" });\n`,
   );
   fs.writeFileSync(
-    path.join(rootDir, "src", "ui", "main.js"),
-    `const app = new App({ name: "Context Monitor", version: "${version}" }, {});\n`,
+    path.join(rootDir, "src", "ui", "App.tsx"),
+    `const { app } = useApp({ appInfo: { name: "Context Monitor", version: "${version}" }, capabilities: {} });\n`,
   );
   fs.writeFileSync(
     path.join(rootDir, "scripts", "test-server.mjs"),
@@ -96,9 +97,9 @@ describe("Tooling Suite 2: Seven-file version parity", () => {
       assert.throws(() => assertVersionParity(tmp), /package-lock\.json/);
       fs.writeFileSync(path.join(tmp, "package-lock.json"), origLock);
 
-      // Zero-match JS file
-      fs.writeFileSync(path.join(tmp, "src", "ui", "main.js"), "const app = {};\n");
-      assert.throws(() => assertVersionParity(tmp), /main\.js/);
+      // Zero-match TSX file
+      fs.writeFileSync(path.join(tmp, "src", "ui", "App.tsx"), "const app = {};\n");
+      assert.throws(() => assertVersionParity(tmp), /App\.tsx/);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
@@ -231,5 +232,14 @@ describe("Tooling Suite 5: Release archive entry validator", () => {
       () => validateReleaseZipEntries(["context-monitor/", "context-monitor/.DS_Store"]),
       /macOS metadata/,
     );
+  });
+});
+
+describe("Tooling Suite 6: Transport-agnostic server factory", () => {
+  it("creates an isolated McpServer instance without auto-binding stdio", () => {
+    const serverA = createContextMonitorServer({ dataDir: null });
+    const serverB = createContextMonitorServer({ dataDir: null });
+    assert.notEqual(serverA, serverB);
+    assert.equal(typeof serverA.connect, "function");
   });
 });

@@ -46,11 +46,11 @@ function clampMtimesRecursive(targetPath, epochSec) {
 
 export function packageRelease({
   rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."),
-  outDir = undefined,
+  outDir,
   skipBuild = false,
   agyBin = "agy",
   validateFn = null,
-  epochSec = undefined,
+  epochSec,
 } = {}) {
   const zipBin = "/usr/bin/zip";
   if (!fs.existsSync(zipBin)) {

@@ -1,7 +1,8 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { validateWorkspaceDir } from "./analyzer.mjs";
+import { validateWorkspaceDir } from "./analyzer.ts";
+import type { PreferencesPatch, PreferencesPayload } from "./contracts.ts";
 
 const PREFS_FILENAME = "preferences.json";
 const MAX_PREFS_BYTES = 4096;
@@ -11,7 +12,10 @@ const MAX_PREFS_BYTES = 4096;
  * `--data-dir <path>`) or `CONTEXT_MONITOR_DATA_DIR`, returning `null` if
  * missing, empty, or containing an unexpanded `${PLUGIN_DATA}` placeholder.
  */
-export function resolveDataDir(argv = process.argv.slice(2), env = process.env) {
+export function resolveDataDir(
+  argv: readonly string[] = process.argv.slice(2),
+  env: NodeJS.ProcessEnv = process.env,
+): string | null {
   let raw = "";
   if (Array.isArray(argv)) {
     for (let i = 0; i < argv.length; i += 1) {
@@ -20,7 +24,7 @@ export function resolveDataDir(argv = process.argv.slice(2), env = process.env) 
       if (arg.startsWith("--data-dir=")) {
         raw = arg.slice("--data-dir=".length);
       } else if (arg === "--data-dir" && i + 1 < argv.length && typeof argv[i + 1] === "string") {
-        raw = argv[i + 1];
+        raw = argv[i + 1] ?? "";
         i += 1;
       }
     }
@@ -42,9 +46,9 @@ export function resolveDataDir(argv = process.argv.slice(2), env = process.env) 
  * Loads validated user preferences from `<dataDir>/preferences.json`, falling
  * back cleanly to defaults when absent, oversized, or malformed.
  */
-export function loadPreferences(dataDir) {
+export function loadPreferences(dataDir: string | null): PreferencesPayload {
   const persisted = Boolean(dataDir);
-  const defaults = {
+  const defaults: PreferencesPayload = {
     workspacePath: null,
     includeSubagents: false,
     persisted,
@@ -61,15 +65,16 @@ export function loadPreferences(dataDir) {
     if (Buffer.byteLength(raw, "utf8") > MAX_PREFS_BYTES) {
       return defaults;
     }
-    const parsed = JSON.parse(raw);
+    const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") {
       return defaults;
     }
+    const record = parsed as Record<string, unknown>;
 
     const workspacePath =
-      typeof parsed.workspacePath === "string" ? validateWorkspaceDir(parsed.workspacePath) : null;
+      typeof record.workspacePath === "string" ? validateWorkspaceDir(record.workspacePath) : null;
     const includeSubagents =
-      typeof parsed.includeSubagents === "boolean" ? parsed.includeSubagents : false;
+      typeof record.includeSubagents === "boolean" ? record.includeSubagents : false;
 
     return {
       workspacePath,
@@ -85,7 +90,11 @@ export function loadPreferences(dataDir) {
  * Validates and persists a partial preference update atomically to
  * `<dataDir>/preferences.json`, or keeps state in-memory when `dataDir` is null.
  */
-export function savePreferences(dataDir, patch = {}, base = null) {
+export function savePreferences(
+  dataDir: string | null,
+  patch: PreferencesPatch = {},
+  base: PreferencesPayload | null = null,
+): PreferencesPayload {
   const baseline = base ?? loadPreferences(dataDir);
 
   let workspacePath = baseline.workspacePath;

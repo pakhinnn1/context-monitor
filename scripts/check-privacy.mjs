@@ -109,9 +109,9 @@ function tryGit(rootDir, args, opts = {}) {
 export function runPrivacyScan({
   rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."),
   files = [],
-  range = undefined,
+  range,
   strictLocal = false,
-  patternsFile = undefined,
+  patternsFile,
 } = {}) {
   const local = loadLocalPatterns(patternsFile, strictLocal);
   const hits = [];

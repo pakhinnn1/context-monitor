@@ -16,14 +16,13 @@ import {
   scanConversationArtifacts,
   scanLocalInventory,
   validateWorkspaceDir,
-} from "../src/analyzer.mjs";
-import { loadPreferences, resolveDataDir, savePreferences } from "../src/preferences.mjs";
+} from "../src/analyzer.ts";
+import { loadPreferences, resolveDataDir, savePreferences } from "../src/preferences.ts";
 import {
   computeTrajectoryGeometry,
   findNearestTrajectoryIndex,
   formatTrajectoryReadout,
-  renderTrajectoryChart,
-} from "../src/ui/charts.js";
+} from "../src/ui/charts.ts";
 
 function makeTempDir(prefix = "ctx-mon-unit-") {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -1523,120 +1522,16 @@ describe("Suite 10: listConversations fleet KPIs, search, filtering, sorting, an
   });
 });
 
-describe("Suite 11: Trajectory chart markup, ARIA slider, and scrubbing math", () => {
-  it("renders empty and single-point fallback states without SVG or slider", () => {
-    const emptyHtml = renderTrajectoryChart({ points: [] }, 1_000_000);
-    assert.match(emptyHtml, /class="traj-empty"/);
-    assert.equal(emptyHtml.includes('role="slider"'), false);
-    assert.equal(emptyHtml.includes("<svg"), false);
-
-    const singlePt = {
+describe("Suite 11: Trajectory readout, geometry, and scrubbing math", () => {
+  it("formats trajectory point readouts accurately", () => {
+    const pt = {
       turn: 1,
       activeTokens: 25_000,
       cacheReadTokens: 10_000,
       outputTokens: 500,
       kind: "turn",
     };
-    const singleHtml = renderTrajectoryChart({ points: [singlePt] }, 1_000_000);
-    assert.match(singleHtml, /class="traj-single"/);
-    assert.ok(singleHtml.includes(formatTrajectoryReadout(singlePt)));
-    assert.equal(singleHtml.includes('role="slider"'), false);
-    assert.equal(singleHtml.includes("<svg"), false);
-  });
-
-  it("renders single-stop ARIA slider, HTML axis labels outside SVG, and crosshair states", () => {
-    const trajectory = {
-      points: [
-        { turn: 1, activeTokens: 20_000, cacheReadTokens: 0, outputTokens: 100, kind: "turn" },
-        {
-          turn: 8,
-          activeTokens: 780_000,
-          cacheReadTokens: 600_000,
-          outputTokens: 400,
-          kind: "checkpoint_peak",
-        },
-        {
-          turn: 9,
-          activeTokens: 120_000,
-          cacheReadTokens: 80_000,
-          outputTokens: 250,
-          kind: "checkpoint_baseline",
-        },
-        {
-          turn: 42,
-          activeTokens: 350_000,
-          cacheReadTokens: 300_000,
-          outputTokens: 320,
-          kind: "turn",
-        },
-      ],
-      totalTurnCount: 150,
-      checkpointCount: 1,
-      isBounded: true,
-    };
-
-    const idleHtml = renderTrajectoryChart(trajectory, 1_000_000);
-    assert.equal(idleHtml.match(/tabindex="0"/g)?.length ?? 0, 1);
-    assert.equal(idleHtml.match(/role="slider"/g)?.length ?? 0, 1);
-    assert.equal(idleHtml.includes("traj-hit"), false);
-
-    // SVG contains no <text>, <circle>, or <polygon> nodes and preserves full-box scaling
-    const svgMatch = idleHtml.match(/<svg[\s\S]*?<\/svg>/);
-    assert.ok(svgMatch, "expected inline <svg>");
-    assert.ok(svgMatch[0].includes('preserveAspectRatio="none"'));
-    assert.equal(svgMatch[0].includes("<text"), false);
-    assert.equal(svgMatch[0].includes("<circle"), false);
-    assert.equal(svgMatch[0].includes("<polygon"), false);
-    assert.ok(svgMatch[0].includes('aria-hidden="true"'));
-    assert.match(idleHtml, /class="traj-y-axis"[\s\S]*1M[\s\S]*500k[\s\S]*>0</);
-    assert.match(idleHtml, /class="traj-x-axis"[\s\S]*Turn 1[\s\S]*Turn 42/);
-    assert.match(idleHtml, /class="traj-threshold-lbl"[^>]*>75%</);
-
-    // Slider ARIA attributes match last point by default; readout/dots/crosshair start idle
-    assert.match(idleHtml, /class="traj-readout"[^>]*data-scrubbing="false"/);
-    assert.ok(idleHtml.includes('data-slot="traj-scrubber"'));
-    assert.ok(idleHtml.includes('aria-label="Context growth trajectory"'));
-    assert.ok(idleHtml.includes('aria-valuemin="1"'));
-    assert.ok(idleHtml.includes('aria-valuemax="4"'));
-    assert.ok(idleHtml.includes('aria-valuenow="4"'));
-    assert.ok(
-      idleHtml.includes(`aria-valuetext="${formatTrajectoryReadout(trajectory.points[3])}"`),
-    );
-    assert.match(
-      idleHtml,
-      /class="traj-crosshair"[^>]*data-slot="traj-crosshair"[^>]*data-active="false"/,
-    );
-    assert.match(
-      idleHtml,
-      /class="traj-cache-dot"[^>]*data-slot="traj-cache-dot"[^>]*data-active="false"[^>]*style="left:100\.00%;top:70\.00%"/,
-    );
-    assert.match(
-      idleHtml,
-      /class="traj-active-dot"[^>]*data-slot="traj-active-dot"[^>]*data-active="false"[^>]*style="left:100\.00%;top:65\.00%"/,
-    );
-    assert.ok(idleHtml.includes('class="traj-cp-peak"'));
-    assert.ok(idleHtml.includes('class="traj-cp-base"'));
-    assert.ok(idleHtml.includes('class="traj-caption"'));
-
-    // Explicit activeIdx activates crosshair, readout, and both overlay dots
-    const scrubHtml = renderTrajectoryChart(trajectory, 1_000_000, 1);
-    assert.match(scrubHtml, /class="traj-readout"[^>]*data-scrubbing="true"/);
-    assert.ok(scrubHtml.includes('aria-valuenow="2"'));
-    assert.ok(
-      scrubHtml.includes(`aria-valuetext="${formatTrajectoryReadout(trajectory.points[1])}"`),
-    );
-    assert.match(
-      scrubHtml,
-      /class="traj-crosshair"[^>]*data-slot="traj-crosshair"[^>]*data-active="true"/,
-    );
-    assert.match(
-      scrubHtml,
-      /class="traj-cache-dot"[^>]*data-slot="traj-cache-dot"[^>]*data-active="true"[^>]*style="left:33\.33%;top:40\.00%"/,
-    );
-    assert.match(
-      scrubHtml,
-      /class="traj-active-dot"[^>]*data-slot="traj-active-dot"[^>]*data-active="true"[^>]*style="left:33\.33%;top:22\.00%"/,
-    );
+    assert.equal(formatTrajectoryReadout(pt), "Turn 1 · 25k active (10k cached, 40.0%) · 500 out");
   });
 
   it("computes trajectory geometry and maps pointer clientX to nearest point index", () => {
