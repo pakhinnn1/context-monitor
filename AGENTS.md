@@ -15,6 +15,10 @@ This repository hosts Context Monitor, a local MCP App plugin for Antigravity De
 - Develop all changes on a feature branch off `main` and merge via pull request.
 - Never alter `~/.gemini/config/config.json` or kill/restart Antigravity host processes from scripts.
 
+## State Machine Hygiene
+
+- Model a lifecycle with more than two phases, or any phase that crosses an await, timer, retry, or another owner, as an explicit state machine (XState, matching the version this repository uses). Do not add boolean flags or status strings that encode the same lifecycle.
+
 ## Seven-File Version Parity
 
 When bumping the plugin version, update all seven locations identically before running `npm run validate`:
