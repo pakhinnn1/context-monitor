@@ -1,7 +1,9 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { ConversationDetail, LocalInventory } from "../../contracts.ts";
+import { FREE_CELL_KEY, buildContextGridModel } from "../contextGrid.ts";
 import { formatExactNumber, formatPercent, formatTokens } from "../format.ts";
 import { cn } from "../lib/utils.ts";
+import { ContextGrid } from "./ContextGrid.tsx";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip.tsx";
 
 interface MetricRowProps {
@@ -107,13 +109,6 @@ export function UsageSummary({ current, inventory }: UsageSummaryProps) {
       ? `${formatTokens(exact.activeTokens)} / ${hasWindow && model?.contextWindow ? formatTokens(model.contextWindow) : "?"}`
       : "0 / —";
 
-  const denom =
-    hasUsageData && exact
-      ? hasWindow && model?.contextWindow
-        ? Math.max(model.contextWindow, exact.activeTokens)
-        : exact.activeTokens
-      : 1;
-
   const freePct =
     hasWindow && hasUsageData && exact && model?.contextWindow
       ? (exact.freePercent ??
@@ -137,10 +132,16 @@ export function UsageSummary({ current, inventory }: UsageSummaryProps) {
       : `Local estimate (~bytes/4) across ${mcpInfo.cachedServerCount} cached MCP schema directories (${mcpInfo.totalCachedToolCount} tools) under ~/.gemini/antigravity/mcp.`
     : "";
 
-  const positiveSegments =
-    hasUsageData && exact && exact.activeTokens > 0
-      ? (current?.segments ?? []).filter((seg) => seg.tokens > 0)
-      : [];
+  const gridModel = useMemo(
+    () =>
+      buildContextGridModel({
+        segments: current?.segments ?? [],
+        exact,
+        contextWindow: model?.contextWindow,
+        hasUsageData,
+      }),
+    [current?.segments, exact, hasUsageData, model?.contextWindow],
+  );
 
   return (
     <>
@@ -153,28 +154,13 @@ export function UsageSummary({ current, inventory }: UsageSummaryProps) {
             {fractionText}
           </span>
         </div>
-        <div
-          className={cn("bar-track", highlightedSegId && "has-highlight")}
-          role="img"
-          aria-label={`Context usage bar: ${usedHeadline}, ${fractionText}`}
-        >
-          {positiveSegments.map((seg) => {
-            const widthPct = denom > 0 ? Math.max(0.6, (seg.tokens / denom) * 100) : 0;
-            return (
-              <span
-                key={seg.id}
-                className={cn(
-                  "bar-segment",
-                  `bar-${seg.colorKey}`,
-                  highlightedSegId === seg.id && "is-highlighted",
-                )}
-                data-seg-id={seg.id}
-                style={{ width: `${widthPct.toFixed(2)}%` }}
-                title={`${seg.label}: ${formatTokens(seg.tokens)}`}
-              />
-            );
-          })}
-        </div>
+        <ContextGrid
+          model={gridModel}
+          usedHeadline={usedHeadline}
+          fractionText={fractionText}
+          highlightedKey={highlightedSegId}
+          onHighlight={setHighlightedSegId}
+        />
       </div>
 
       {hasUsageData && exact ? (
@@ -202,6 +188,7 @@ export function UsageSummary({ current, inventory }: UsageSummaryProps) {
           ))}
           {hasWindow && model?.contextWindow && (
             <MetricRow
+              segId={FREE_CELL_KEY}
               swatchClass="swatch-free"
               label="Free space"
               tipId="tip-free-space"
@@ -210,6 +197,8 @@ export function UsageSummary({ current, inventory }: UsageSummaryProps) {
               tokensText={formatTokens(exact.freeTokens)}
               pctSlot="free-pct"
               pctText={formatPercent(freePct)}
+              isHighlighted={highlightedSegId === FREE_CELL_KEY}
+              onHighlight={setHighlightedSegId}
             />
           )}
         </ul>

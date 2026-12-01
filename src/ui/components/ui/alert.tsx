@@ -6,7 +6,6 @@ const alertVariants = cva("error-banner", {
   variants: {
     variant: {
       destructive: "",
-      muted: "rail-empty",
     },
   },
   defaultVariants: {

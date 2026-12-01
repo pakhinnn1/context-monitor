@@ -10,7 +10,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { RootsListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { getContextSnapshot, listConversations, validateWorkspaceDir } from "./analyzer.ts";
+import { getContextSnapshot, validateWorkspaceDir } from "./analyzer.ts";
 import type { ContextSnapshot, PreferencesPayload } from "./contracts.ts";
 import { loadPreferences, resolveDataDir, savePreferences } from "./preferences.ts";
 
@@ -212,10 +212,7 @@ export function createContextMonitorServer(
           resourceUri: APP_URI,
         },
         "com.google.antigravity/ui": {
-          entrypoints: [
-            { type: "aux_pane", title: "Context" },
-            { type: "global", title: "Context" },
-          ],
+          entrypoints: [{ type: "aux_pane", title: "Context" }],
         },
       },
     },
@@ -294,57 +291,6 @@ export function createContextMonitorServer(
           },
         ],
         structuredContent: toStructuredContent(snapshot),
-      };
-    },
-  );
-
-  const listConversationsInputSchema = z.object({
-    query: z.string().optional(),
-    kind: z.enum(["interactive", "all", "subagent", "background"]).optional(),
-    filter: z.enum(["all", "high_usage", "checkpointed", "running"]).optional(),
-    sort: z.enum(["recent", "usage_desc", "tokens_desc", "checkpoints_desc"]).optional(),
-    offset: z.number().int().min(0).optional(),
-    limit: z.number().int().min(1).max(100).optional(),
-  });
-
-  registerAppTool(
-    server,
-    "list_conversations",
-    {
-      title: "List Tracked Conversations",
-      description:
-        "App-only paginated fleet explorer returning interactive KPIs and matching conversations.",
-      inputSchema: listConversationsInputSchema,
-      annotations: {
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: false,
-      },
-      _meta: {
-        ui: {
-          visibility: ["app"],
-        },
-      },
-    },
-    async (args: z.infer<typeof listConversationsInputSchema>) => {
-      const res = await listConversations({
-        query: args?.query,
-        kind: args?.kind,
-        filter: args?.filter,
-        sort: args?.sort,
-        offset: args?.offset,
-        limit: args?.limit,
-        geminiHome,
-      });
-      return {
-        content: [
-          {
-            type: "text",
-            text: `Fleet: ${res.fleet.interactiveCount} interactive / ${res.fleet.totalTracked} tracked (${res.items.length} of ${res.totalMatching} shown).`,
-          },
-        ],
-        structuredContent: toStructuredContent(res),
       };
     },
   );

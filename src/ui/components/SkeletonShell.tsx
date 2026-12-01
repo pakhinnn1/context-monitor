@@ -3,13 +3,6 @@ import { Skeleton } from "./ui/skeleton.tsx";
 export function SkeletonShell() {
   return (
     <div className="shell">
-      <aside className="rail-skeleton" aria-hidden="true">
-        <Skeleton className="rail-skel-kpi" />
-        <Skeleton className="skel-select" />
-        <Skeleton className="rail-skel-item" />
-        <Skeleton className="rail-skel-item" />
-        <Skeleton className="rail-skel-item" />
-      </aside>
       <section className="inspector">
         <div className="inspector-inner">
           <header className="header">
@@ -31,7 +24,7 @@ export function SkeletonShell() {
                 <Skeleton className="skel-hero" />
                 <Skeleton className="skel-fraction" />
               </div>
-              <Skeleton className="skel-bar" />
+              <Skeleton className="skel-grid" />
             </div>
             <div className="rows">
               <div className="skel-row">

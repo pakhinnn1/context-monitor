@@ -10,7 +10,6 @@ import {
   fetchConversationServiceTitles,
   getContextSnapshot,
   isSafeSingleSegment,
-  listConversations,
   listKnownWorkspaces,
   resolvePaths,
   scanConversationArtifacts,
@@ -1264,230 +1263,8 @@ describe("Suite 9: listKnownWorkspaces, saved workspace precedence, and fileUri"
   });
 });
 
-describe("Suite 10: listConversations fleet KPIs, search, filtering, sorting, and pagination", () => {
-  it("computes interactive-scoped fleet KPIs and filters/sorts/paginates across kinds", async () => {
-    const { root, geminiHome, paths } = makeGeminiFixture();
-    const now = Date.now();
-    const srv = await startMockServer((req, res) => {
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(
-        JSON.stringify({
-          conversations: [
-            {
-              id: "int-running",
-              annotations: { title: "Alpha Running" },
-              state: { runState: "RUN_STATE_RUNNING" },
-              metadata: {},
-            },
-            {
-              id: "sub-1",
-              annotations: { title: "Subagent Worker" },
-              state: { runState: "RUN_STATE_IDLE" },
-              metadata: { parentConversationId: "int-running" },
-            },
-          ],
-        }),
-      );
-    });
-
-    try {
-      // High usage (80% of 512k = 409,600) + checkpointed
-      writeTranscript(
-        paths,
-        "int-high-cp",
-        [
-          { type: "USER_INPUT", content: "High usage task" },
-          { type: "CHECKPOINT" },
-          {
-            type: "PLANNER_RESPONSE",
-            model: "gemini-4-neon-high",
-            input_tokens: 100_000,
-            cache_read_tokens: 310_000,
-          },
-        ],
-        { mtimeMs: now - 4000 },
-      );
-      writeAnnotation(paths, "int-high-cp", "High Checkpointed");
-
-      // Running interactive (low usage)
-      writeTranscript(
-        paths,
-        "int-running",
-        [
-          { type: "USER_INPUT", content: "Running task" },
-          {
-            type: "PLANNER_RESPONSE",
-            model: "claude-opus-4-6",
-            input_tokens: 20_000,
-            cache_read_tokens: 20_000,
-          },
-        ],
-        { mtimeMs: now - 3000 },
-      );
-      writeAnnotation(paths, "int-running", "Alpha Running");
-
-      // Unknown window model (usedPercent: null)
-      writeTranscript(
-        paths,
-        "int-null-win",
-        [
-          { type: "USER_INPUT", content: "Unknown window" },
-          {
-            type: "PLANNER_RESPONSE",
-            model: "gpt-oss-120b",
-            input_tokens: 500_000,
-            cache_read_tokens: 0,
-          },
-        ],
-        { mtimeMs: now - 2000 },
-      );
-      writeAnnotation(paths, "int-null-win", "Unknown Model");
-
-      // Subagent & background (non-interactive, high usage should NOT count toward fleetScope: "interactive")
-      writeTranscript(
-        paths,
-        "sub-1",
-        [
-          { type: "USER_INPUT", content: "Subagent" },
-          {
-            type: "PLANNER_RESPONSE",
-            model: "gemini-4-neon",
-            input_tokens: 450_000,
-            cache_read_tokens: 0,
-          },
-        ],
-        { mtimeMs: now - 1500 },
-      );
-      writeTranscript(
-        paths,
-        "bg-1",
-        [
-          { type: "USER_INPUT", content: "Background job" },
-          { type: "CHECKPOINT" },
-          { type: "CHECKPOINT" },
-          {
-            type: "PLANNER_RESPONSE",
-            model: "gemini-4-neon",
-            input_tokens: 420_000,
-            cache_read_tokens: 0,
-          },
-        ],
-        { mtimeMs: now - 1000 },
-      );
-
-      await withEnv(
-        { ANTIGRAVITY_LS_ADDRESS: srv.address, ANTIGRAVITY_CSRF_TOKEN: "tok" },
-        async () => {
-          const defRes = await listConversations({ geminiHome });
-          assert.equal(defRes.schemaVersion, 2);
-          assert.deepEqual(defRes.fleet, {
-            totalTracked: 5,
-            interactiveCount: 3,
-            nonInteractiveCount: 2,
-            highUsageInteractiveCount: 1,
-            checkpointedInteractiveCount: 1,
-            runningCount: 1,
-            fleetScope: "interactive",
-          });
-          assert.equal(defRes.totalMatching, 3);
-          assert.deepEqual(
-            defRes.items.map((i) => i.conversationId),
-            ["int-null-win", "int-running", "int-high-cp"],
-          );
-
-          // usage_desc keeps nulls last
-          const byUsage = await listConversations({ geminiHome, sort: "usage_desc" });
-          assert.deepEqual(
-            byUsage.items.map((i) => i.conversationId),
-            ["int-high-cp", "int-running", "int-null-win"],
-          );
-
-          // tokens_desc & pagination
-          const page1 = await listConversations({
-            geminiHome,
-            kind: "all",
-            sort: "tokens_desc",
-            offset: 0,
-            limit: 2,
-          });
-          assert.equal(page1.totalMatching, 5);
-          assert.equal(page1.hasMore, true);
-          assert.deepEqual(
-            page1.items.map((i) => i.conversationId),
-            ["int-null-win", "sub-1"],
-          );
-
-          const page2 = await listConversations({
-            geminiHome,
-            kind: "all",
-            sort: "tokens_desc",
-            offset: 2,
-            limit: 2,
-          });
-          assert.equal(page2.hasMore, true);
-          assert.deepEqual(
-            page2.items.map((i) => i.conversationId),
-            ["bg-1", "int-high-cp"],
-          );
-
-          // Filters & query
-          assert.deepEqual(
-            (await listConversations({ geminiHome, filter: "high_usage" })).items.map(
-              (i) => i.conversationId,
-            ),
-            ["int-high-cp"],
-          );
-          assert.deepEqual(
-            (await listConversations({ geminiHome, filter: "checkpointed" })).items.map(
-              (i) => i.conversationId,
-            ),
-            ["int-high-cp"],
-          );
-          assert.deepEqual(
-            (await listConversations({ geminiHome, filter: "running" })).items.map(
-              (i) => i.conversationId,
-            ),
-            ["int-running"],
-          );
-          assert.deepEqual(
-            (await listConversations({ geminiHome, kind: "subagent" })).items.map(
-              (i) => i.conversationId,
-            ),
-            ["sub-1"],
-          );
-          assert.deepEqual(
-            (await listConversations({ geminiHome, kind: "background" })).items.map(
-              (i) => i.conversationId,
-            ),
-            ["bg-1"],
-          );
-          assert.deepEqual(
-            (await listConversations({ geminiHome, query: "claude" })).items.map(
-              (i) => i.conversationId,
-            ),
-            ["int-running"],
-          );
-          assert.deepEqual(
-            (
-              await listConversations({
-                geminiHome,
-                kind: "all",
-                sort: "checkpoints_desc",
-              })
-            ).items
-              .slice(0, 2)
-              .map((i) => i.conversationId),
-            ["bg-1", "int-high-cp"],
-          );
-        },
-      );
-    } finally {
-      await srv.close();
-      fs.rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  it("aligns default snapshot selection and listConversations recent order deterministically on mtimeMs ties", async () => {
+describe("Suite 10: Deterministic snapshot selection on mtimeMs ties", () => {
+  it("selects conversations deterministically on mtimeMs ties", async () => {
     const { root, geminiHome, paths } = makeGeminiFixture();
     const now = Date.now();
     try {
@@ -1509,11 +1286,9 @@ describe("Suite 10: listConversations fleet KPIs, search, filtering, sorting, an
       await withEnv(
         { ANTIGRAVITY_LS_ADDRESS: undefined, ANTIGRAVITY_CSRF_TOKEN: undefined },
         async () => {
-          const list = await listConversations({ geminiHome, sort: "recent" });
           const snap = await getContextSnapshot({ geminiHome });
-          assert.equal(list.items[0].conversationId, "tie-a");
-          assert.equal(snap.selectedConversationId, list.items[0].conversationId);
-          assert.equal(snap.conversations[0].conversationId, list.items[0].conversationId);
+          assert.equal(snap.selectedConversationId, "tie-a");
+          assert.equal(snap.conversations[0].conversationId, "tie-a");
         },
       );
     } finally {
