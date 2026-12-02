@@ -164,7 +164,7 @@ export function UsageSummary({ current, inventory }: UsageSummaryProps) {
       </div>
 
       {hasUsageData && exact ? (
-        <ul className="rows" role="list">
+        <ul className="rows" role="list" key={current?.conversationId ?? "none"}>
           {(current?.segments ?? []).map((seg) => (
             <MetricRow
               key={seg.id}

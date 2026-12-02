@@ -1,9 +1,13 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { ContextSnapshot } from "../contracts.ts";
 import { App } from "./App.tsx";
+import { InspectorDrawers } from "./components/InspectorDrawers.tsx";
+import { SkeletonShell } from "./components/SkeletonShell.tsx";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -891,5 +895,141 @@ describe("App Rank 1 invariant regressions", () => {
     root = null;
 
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("Layout shift stability invariants", () => {
+  let container: HTMLDivElement;
+  let root: Root | null = null;
+
+  beforeEach(() => {
+    document.body.innerHTML = "";
+    const appHost = document.createElement("div");
+    appHost.id = "app";
+    const statusLive = document.createElement("div");
+    statusLive.id = "status-live";
+    container = document.createElement("div");
+    appHost.appendChild(container);
+    document.body.appendChild(appHost);
+    document.body.appendChild(statusLive);
+
+    if (typeof globalThis.requestAnimationFrame !== "function") {
+      vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+        cb(0);
+        return 0;
+      });
+    }
+
+    currentFakeApp = {
+      getHostContext: () => ({}),
+      getHostCapabilities: () => ({ serverTools: {}, updateModelContext: { text: {} } }),
+      callServerTool: vi.fn(),
+      updateModelContext: vi.fn().mockResolvedValue({}),
+      request: vi.fn().mockResolvedValue({}),
+    };
+  });
+
+  afterEach(async () => {
+    if (root) {
+      await act(async () => {
+        root?.unmount();
+      });
+      root = null;
+    }
+    document.body.innerHTML = "";
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("avoids cyclic --font-sans fallback and reserves scrollbar gutter in styles.css", () => {
+    const css = readFileSync(resolve(import.meta.dirname, "styles.css"), "utf8");
+    expect(css).not.toContain("--font-sans: var(--font-sans");
+    expect(css).toContain("--cm-font-sans:");
+    expect(css).toContain("font-family: var(--font-sans, var(--cm-font-sans))");
+    expect(css).toContain("scrollbar-gutter: stable");
+  });
+
+  it("renders SkeletonShell with geometry-matched header, 20x5 grid matrix, rows, and drawers", async () => {
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(<SkeletonShell />);
+    });
+
+    expect(container.querySelector(".header-top .skel-title")).toBeTruthy();
+    expect(container.querySelectorAll(".header-icon-actions .skel-icon").length).toBe(2);
+    expect(container.querySelector(".header-toolbar .skel-ws")).toBeTruthy();
+    expect(container.querySelector(".header-toolbar .skel-attach")).toBeTruthy();
+    expect(container.querySelectorAll(".skel-grid-matrix .skel-grid-spacer").length).toBe(5);
+    expect(container.querySelector(".skel-grid-matrix .skel-grid-fill")).toBeTruthy();
+    expect(container.querySelectorAll(".rows:not(.rows-secondary) .skel-row").length).toBe(6);
+    expect(container.querySelectorAll(".rows.rows-secondary .skel-row").length).toBe(3);
+    expect(container.querySelectorAll(".drawers .detail-pair .drawer-card").length).toBe(2);
+  });
+
+  it("renders height-matched Stage-2 skeletons in open InspectorDrawers while details are undefined", async () => {
+    const snap = makeSnapshot();
+    const unhydrated = snap.current
+      ? {
+          ...snap.current,
+          exact: { ...snap.current.exact, turnCount: 150, checkpointCount: 2 },
+          trajectory: undefined,
+          topTools: undefined,
+          artifacts: undefined,
+        }
+      : null;
+
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(
+        <InspectorDrawers
+          current={unhydrated}
+          inventory={snap.inventory}
+          serviceStatus={snap.serviceStatus}
+          allowOpenFile={false}
+          isDrawerOpen={(id) => id === "trajectory" || id === "top-tools" || id === "artifacts"}
+          onToggleDrawer={() => {}}
+          onOpenFile={() => {}}
+          onScrubActiveChange={() => {}}
+        />,
+      );
+    });
+
+    expect(container.querySelector('[data-drawer-id="trajectory"] .skel-traj-plot')).toBeTruthy();
+    expect(
+      container.querySelector('[data-drawer-id="trajectory"] .skel-traj-caption'),
+    ).toBeTruthy();
+    expect(container.querySelectorAll('[data-drawer-id="top-tools"] .tool-row').length).toBe(3);
+    expect(container.querySelectorAll('[data-drawer-id="artifacts"] .sub-row').length).toBe(2);
+  });
+
+  it("pins icon actions in header-top and mounts Clear left of Attach context inside attach-controls", async () => {
+    const snap = makeSnapshot();
+    currentFakeApp.callServerTool.mockResolvedValue({ structuredContent: snap });
+
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(<App />);
+    });
+    await flushEffects();
+
+    expect(container.querySelector(".header-top .header-icon-actions #info-btn")).toBeTruthy();
+    expect(container.querySelector(".header-top .header-icon-actions #refresh-btn")).toBeTruthy();
+
+    const attachBtn = container.querySelector(
+      ".attach-controls #attach-context-btn",
+    ) as HTMLButtonElement;
+    expect(attachBtn).toBeTruthy();
+    expect(container.querySelector("#clear-context-btn")).toBeNull();
+
+    await act(async () => {
+      attachBtn.click();
+    });
+    await flushEffects();
+
+    const controls = container.querySelectorAll(".attach-controls button");
+    expect(Array.from(controls).map((el) => el.id)).toEqual([
+      "clear-context-btn",
+      "attach-context-btn",
+    ]);
   });
 });
