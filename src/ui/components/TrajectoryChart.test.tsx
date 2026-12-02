@@ -114,6 +114,8 @@ describe("TrajectoryChart markup, ARIA slider, and scrubbing state", () => {
     expect(idleHtml).toMatch(/class="traj-readout"[^>]*data-scrubbing="false"/);
     expect(idleHtml).toContain('data-slot="traj-scrubber"');
     expect(idleHtml).toContain('aria-label="Context growth trajectory"');
+    expect(idleHtml).toContain('aria-describedby="traj-desc"');
+    expect(idleHtml).toContain("Page Up and Page Down");
     expect(idleHtml).toContain('aria-valuemin="1"');
     expect(idleHtml).toContain('aria-valuemax="4"');
     expect(idleHtml).toContain('aria-valuenow="4"');
@@ -340,5 +342,88 @@ describe("TrajectoryChart interactive scrubber lifecycle (Rank 5)", () => {
       container.querySelector('[data-slot="traj-readout"]')?.getAttribute("data-scrubbing"),
     ).toBe("false");
     expect(onScrub).toHaveBeenCalledWith(false);
+  });
+
+  it("supports ArrowUp, ArrowDown, PageUp, and PageDown keyboard scrubbing with clamping", async () => {
+    const points = Array.from({ length: 25 }, (_, i) => ({
+      turn: i + 1,
+      stepIndex: i,
+      activeTokens: 10_000 * (i + 1),
+      inputTokens: 5_000 * (i + 1),
+      cacheReadTokens: 5_000 * (i + 1),
+      outputTokens: 200,
+      kind: "turn" as const,
+      createdAt: null,
+    }));
+    const traj: TrajectoryData = {
+      points,
+      totalTurnCount: 25,
+      checkpointCount: 0,
+      isBounded: false,
+    };
+
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(<TrajectoryChart trajectory={traj} contextWindow={1_000_000} />);
+    });
+
+    const scrubber = container.querySelector('[data-slot="traj-scrubber"]') as HTMLDivElement;
+    const readout = container.querySelector('[data-slot="traj-readout"]') as HTMLElement;
+
+    await act(async () => {
+      scrubber.dispatchEvent(new FocusEvent("focus", { bubbles: true }));
+    });
+    expect(scrubber.getAttribute("aria-valuenow")).toBe("25");
+
+    await act(async () => {
+      scrubber.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    });
+    expect(scrubber.getAttribute("aria-valuenow")).toBe("24");
+    expect(readout.getAttribute("data-scrubbing")).toBe("true");
+    expect(readout.textContent).toBe(formatTrajectoryReadout(points[23]));
+
+    await act(async () => {
+      scrubber.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+      scrubber.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+    });
+    expect(scrubber.getAttribute("aria-valuenow")).toBe("25");
+    expect(readout.textContent).toBe(formatTrajectoryReadout(points[24]));
+
+    await act(async () => {
+      scrubber.dispatchEvent(new KeyboardEvent("keydown", { key: "PageDown", bubbles: true }));
+    });
+    expect(scrubber.getAttribute("aria-valuenow")).toBe("15");
+    expect(readout.textContent).toBe(formatTrajectoryReadout(points[14]));
+
+    await act(async () => {
+      scrubber.dispatchEvent(new KeyboardEvent("keydown", { key: "PageDown", bubbles: true }));
+    });
+    expect(scrubber.getAttribute("aria-valuenow")).toBe("5");
+    await act(async () => {
+      scrubber.dispatchEvent(new KeyboardEvent("keydown", { key: "PageDown", bubbles: true }));
+    });
+    expect(scrubber.getAttribute("aria-valuenow")).toBe("1");
+    expect(readout.textContent).toBe(formatTrajectoryReadout(points[0]));
+
+    await act(async () => {
+      scrubber.dispatchEvent(new KeyboardEvent("keydown", { key: "PageUp", bubbles: true }));
+    });
+    expect(scrubber.getAttribute("aria-valuenow")).toBe("11");
+    expect(readout.textContent).toBe(formatTrajectoryReadout(points[10]));
+
+    await act(async () => {
+      scrubber.dispatchEvent(new KeyboardEvent("keydown", { key: "PageUp", bubbles: true }));
+    });
+    expect(scrubber.getAttribute("aria-valuenow")).toBe("21");
+    await act(async () => {
+      scrubber.dispatchEvent(new KeyboardEvent("keydown", { key: "PageUp", bubbles: true }));
+    });
+    expect(scrubber.getAttribute("aria-valuenow")).toBe("25");
+    expect(readout.textContent).toBe(formatTrajectoryReadout(points[24]));
+
+    await act(async () => {
+      scrubber.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(readout.getAttribute("data-scrubbing")).toBe("false");
   });
 });

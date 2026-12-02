@@ -52,6 +52,7 @@ export function ContextGrid({
   }
 
   const segmentCategories = model.categories.filter((cat) => cat.colorKey !== "free");
+  const validCategoryKeys = new Set(model.categories.map((cat) => cat.key));
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
@@ -112,6 +113,7 @@ export function ContextGrid({
         role="group"
         tabIndex={0}
         aria-label={`Context usage grid: ${usedHeadline}, ${fractionText}`}
+        aria-describedby="context-grid-desc"
         data-slot="context-grid"
         data-has-highlight={highlightedKey ? "true" : "false"}
         onKeyDown={handleKeyDown}
@@ -145,14 +147,14 @@ export function ContextGrid({
               onPointerEnter={() => {
                 if (
                   window.matchMedia?.("(hover: hover) and (pointer: fine)").matches &&
-                  model.categories.some((cat) => cat.key === cellKey)
+                  validCategoryKeys.has(cellKey)
                 ) {
                   keyboardActiveRef.current = false;
                   onHighlight(cellKey);
                 }
               }}
               onClick={() => {
-                if (!model.categories.some((cat) => cat.key === cellKey)) return;
+                if (!validCategoryKeys.has(cellKey)) return;
                 keyboardActiveRef.current = false;
                 onHighlight(highlightedKey === cellKey ? null : cellKey);
               }}
@@ -160,9 +162,17 @@ export function ContextGrid({
           );
         })}
       </div>
+      <span className="sr-only" id="context-grid-desc">
+        Use arrow keys, Home, or End to inspect capacity categories, and Escape to clear.
+      </span>
 
       <div className="commit-grid-footer">
-        <span className="commit-grid-status" data-slot="grid-readout">
+        <span
+          className="commit-grid-status"
+          data-slot="grid-readout"
+          aria-live="polite"
+          aria-atomic="true"
+        >
           {statusText}
         </span>
         <div className="commit-grid-scale" aria-hidden="true">
