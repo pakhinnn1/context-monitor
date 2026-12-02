@@ -203,6 +203,7 @@ describe("App preferences sync parity (Rank 3)", () => {
   });
 
   it("preserves explicit Auto workspace selection across stale snapshots and refreshes", async () => {
+    vi.useFakeTimers();
     const savedSnap = makeSnapshot({
       generatedAt: "2026-12-01T10:00:00.000Z",
       preferences: { workspacePath: "/ws/alpha", includeSubagents: false, persisted: true },
@@ -301,6 +302,12 @@ describe("App preferences sync parity (Rank 3)", () => {
     await flushEffects();
 
     expect(container.querySelector("#workspace-select")?.textContent).toContain("Workspace: Auto");
+
+    // Let the 350ms spin-floor from preference refresh settle before clicking #refresh-btn
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(400);
+    });
+    await flushEffects();
 
     // Trigger manual refresh and verify get_context_snapshot does NOT send workspacePath: "/ws/alpha"
     currentFakeApp.callServerTool.mockClear();
@@ -1031,5 +1038,257 @@ describe("Layout shift stability invariants", () => {
       "clear-context-btn",
       "attach-context-btn",
     ]);
+  });
+});
+
+describe("App audit remediation behavior", () => {
+  let container: HTMLDivElement;
+  let root: Root | null = null;
+
+  beforeEach(() => {
+    document.body.innerHTML = "";
+    const appHost = document.createElement("div");
+    appHost.id = "app";
+    appHost.setAttribute("aria-busy", "true");
+    const statusLive = document.createElement("div");
+    statusLive.id = "status-live";
+    container = document.createElement("div");
+    appHost.appendChild(container);
+    document.body.appendChild(appHost);
+    document.body.appendChild(statusLive);
+
+    if (typeof globalThis.requestAnimationFrame !== "function") {
+      vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+        cb(0);
+        return 0;
+      });
+    }
+    if (typeof globalThis.ResizeObserver !== "function") {
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          observe() {}
+          disconnect() {}
+        },
+      );
+    }
+
+    currentFakeApp = {
+      getHostContext: () => ({}),
+      getHostCapabilities: () => ({ serverTools: {} }),
+      callServerTool: vi.fn(),
+      updateModelContext: vi.fn().mockResolvedValue({}),
+      request: vi.fn().mockResolvedValue({}),
+    };
+  });
+
+  afterEach(async () => {
+    if (root) {
+      await act(async () => {
+        root?.unmount();
+      });
+      root = null;
+    }
+    vi.useRealTimers();
+    document.body.innerHTML = "";
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("blocks duplicate #refresh-btn clicks and 'r'/'R' shortcuts while refreshing", async () => {
+    vi.useFakeTimers();
+    const snap = makeSnapshot();
+    const deferredRefresh = createDeferred<{ structuredContent: ContextSnapshot }>();
+    let snapCallIdx = 0;
+    currentFakeApp.callServerTool.mockImplementation(() => {
+      snapCallIdx += 1;
+      if (snapCallIdx === 1) return Promise.resolve({ structuredContent: snap });
+      if (snapCallIdx === 2) return deferredRefresh.promise;
+      return Promise.resolve({ structuredContent: snap });
+    });
+
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(<App />);
+    });
+    await flushEffects();
+
+    currentFakeApp.callServerTool.mockClear();
+    const refreshBtn = container.querySelector("#refresh-btn") as HTMLButtonElement;
+
+    // First manual refresh enters fetching state
+    await act(async () => {
+      refreshBtn.click();
+    });
+    await flushEffects();
+
+    expect(refreshBtn.getAttribute("aria-disabled")).toBe("true");
+    expect(currentFakeApp.callServerTool).toHaveBeenCalledTimes(1);
+
+    // Second click and 'r'/'R' shortcuts are ignored while fetching
+    await act(async () => {
+      refreshBtn.click();
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "r", bubbles: true }));
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "R", bubbles: true }));
+    });
+    await flushEffects();
+    expect(currentFakeApp.callServerTool).toHaveBeenCalledTimes(1);
+
+    // Resolving enters spinning floor; shortcut and click remain blocked until idle
+    await act(async () => {
+      deferredRefresh.resolve({ structuredContent: snap });
+      await Promise.resolve();
+    });
+    await flushEffects();
+    expect(refreshBtn.classList.contains("spinning")).toBe(true);
+    expect(refreshBtn.getAttribute("aria-disabled")).toBe("true");
+
+    await act(async () => {
+      refreshBtn.click();
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "r", bubbles: true }));
+    });
+    await flushEffects();
+    expect(currentFakeApp.callServerTool).toHaveBeenCalledTimes(1);
+
+    // Advance past 350ms spin floor and 900ms feedback timeout -> shortcut works again
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1300);
+    });
+    await flushEffects();
+
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "r", bubbles: true }));
+    });
+    await flushEffects();
+    expect(currentFakeApp.callServerTool).toHaveBeenCalledTimes(2);
+  });
+
+  it("renders fatal error inside shell with h1 Context and a working Retry button", async () => {
+    const snap = makeSnapshot();
+    let attempt = 0;
+    currentFakeApp.callServerTool.mockImplementation(async () => {
+      attempt += 1;
+      if (attempt === 1) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: "Snapshot service unavailable" }],
+        };
+      }
+      return { structuredContent: snap };
+    });
+
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(<App />);
+    });
+    await flushEffects();
+
+    const heading = container.querySelector(
+      ".shell > section.inspector > .inspector-inner > header.header h1.title",
+    );
+    expect(heading?.textContent).toBe("Context");
+    expect(
+      container.querySelector(".shell > section.inspector > .inspector-inner [role='alert']")
+        ?.textContent,
+    ).toContain("Snapshot service unavailable");
+
+    const retryBtn = container.querySelector(
+      ".fatal-error-actions #retry-btn",
+    ) as HTMLButtonElement;
+    expect(retryBtn).toBeTruthy();
+    expect(retryBtn.textContent).toBe("Retry");
+
+    await act(async () => {
+      retryBtn.click();
+    });
+    await flushEffects();
+
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(container.querySelector('[data-slot="context-grid"]')).toBeTruthy();
+    expect(container.querySelector(".header-thread-title")?.textContent).toBe("Thread One");
+  });
+
+  it("uses h2.drawer-heading for drawer triggers and h3.drawer-subhead for MCP groups", async () => {
+    const base = makeSnapshot();
+    const snapWithMcp: ContextSnapshot = {
+      ...base,
+      inventory: {
+        ...base.inventory,
+        mcp: {
+          servers: [
+            {
+              name: "configured-srv",
+              active: true,
+              toolCount: 3,
+              estSchemaTokens: 400,
+              estInstructionTokens: 50,
+              hasInstructions: true,
+            },
+            {
+              name: "cached-srv",
+              active: false,
+              toolCount: 2,
+              estSchemaTokens: 200,
+              estInstructionTokens: 0,
+              hasInstructions: false,
+            },
+          ],
+          activeServerCount: 1,
+          cachedServerCount: 1,
+          activeToolCount: 3,
+          totalCachedToolCount: 5,
+          activeEstTokens: 450,
+          totalCachedEstTokens: 650,
+          instructionEstTokens: 50,
+        },
+      },
+    };
+
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(
+        <InspectorDrawers
+          current={snapWithMcp.current}
+          inventory={snapWithMcp.inventory}
+          serviceStatus={snapWithMcp.serviceStatus}
+          allowOpenFile={false}
+          isDrawerOpen={(id) => id === "mcp"}
+          onToggleDrawer={() => {}}
+          onOpenFile={() => {}}
+          onScrubActiveChange={() => {}}
+        />,
+      );
+    });
+
+    const drawers = Array.from(container.querySelectorAll(".drawer"));
+    expect(drawers.length).toBeGreaterThan(0);
+    for (const drawer of drawers) {
+      const heading = drawer.querySelector("h2.drawer-heading");
+      expect(heading).toBeTruthy();
+      expect(heading?.querySelector("button.drawer-summary")).toBeTruthy();
+    }
+
+    const mcpDrawer = container.querySelector('[data-drawer-id="mcp"]');
+    expect(mcpDrawer?.querySelectorAll("h2.drawer-subhead").length).toBe(0);
+    const subheads = Array.from(mcpDrawer?.querySelectorAll("h3.drawer-subhead") ?? []);
+    expect(subheads.map((el) => el.textContent?.trim())).toEqual([
+      "Configured (1)",
+      "Cached on disk (1)",
+    ]);
+  });
+
+  it("omits .attach-controls when updateModelContext capability is unavailable", async () => {
+    const snap = makeSnapshot();
+    currentFakeApp.callServerTool.mockResolvedValue({ structuredContent: snap });
+
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(<App />);
+    });
+    await flushEffects();
+
+    expect(container.querySelector(".header-toolbar")).toBeTruthy();
+    expect(container.querySelector(".attach-controls")).toBeNull();
+    expect(container.querySelector("#attach-context-btn")).toBeNull();
   });
 });

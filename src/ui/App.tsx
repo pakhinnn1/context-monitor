@@ -96,7 +96,6 @@ export function App() {
   const [attachedConversationId, setAttachedConversationId] = useState<string | null>(null);
   const [auxPaneOpenUnsupported, setAuxPaneOpenUnsupported] = useState(false);
   const [userToggledDrawers, setUserToggledDrawers] = useState<Record<string, boolean>>({});
-  const [isScrubbing, setIsScrubbing] = useState(false);
 
   const snapshot = snapState.context.snapshot;
   const lastError = snapState.context.lastError;
@@ -111,8 +110,7 @@ export function App() {
   includeSubagentsRef.current = includeSubagents;
   const attachedConversationIdRef = useRef<string | null>(attachedConversationId);
   attachedConversationIdRef.current = attachedConversationId;
-  const isScrubbingRef = useRef(isScrubbing);
-  isScrubbingRef.current = isScrubbing;
+  const isScrubbingRef = useRef(false);
 
   const hasSyncedPrefsRef = useRef(false);
   const inFlightCallsRef = useRef(0);
@@ -406,6 +404,7 @@ export function App() {
         !event.altKey
       ) {
         event.preventDefault();
+        if (isSnapshotRefreshing(snapStateRef.current)) return;
         void refreshSnapshot(snapStateRef.current.context.selectedConversationId, {
           silent: false,
           reason: "manual",
@@ -530,6 +529,10 @@ export function App() {
     setUserToggledDrawers((prev) => ({ ...prev, [drawerId]: open }));
   }, []);
 
+  const handleScrubActiveChange = useCallback((active: boolean) => {
+    isScrubbingRef.current = active;
+  }, []);
+
   const handleSelectConversation = useCallback(
     (nextId: string) => {
       if (!nextId) return;
@@ -562,9 +565,39 @@ export function App() {
     const fatalError = lastError || connectError?.message;
     if (fatalError) {
       return (
-        <Alert>
-          <AlertDescription>{fatalError}</AlertDescription>
-        </Alert>
+        <div className="shell">
+          <section className="inspector" id="inspector">
+            <div className="inspector-inner">
+              <header className="header">
+                <div className="header-top">
+                  <div className="header-left">
+                    <h1 className="title">Context</h1>
+                  </div>
+                </div>
+              </header>
+              <Alert>
+                <AlertDescription>{fatalError}</AlertDescription>
+              </Alert>
+              {canCallServerTools && (
+                <div className="fatal-error-actions">
+                  <Button
+                    id="retry-btn"
+                    aria-disabled={isRefreshing ? "true" : undefined}
+                    onClick={() => {
+                      if (isSnapshotRefreshing(snapStateRef.current)) return;
+                      void refreshSnapshot(snapStateRef.current.context.selectedConversationId, {
+                        silent: false,
+                        reason: "manual",
+                      });
+                    }}
+                  >
+                    Retry
+                  </Button>
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
       );
     }
     return <SkeletonShell />;
@@ -614,6 +647,7 @@ export function App() {
                   title="Refresh (r)"
                   aria-disabled={isRefreshing ? "true" : undefined}
                   onClick={() => {
+                    if (isSnapshotRefreshing(snapStateRef.current)) return;
                     void refreshSnapshot(snapStateRef.current.context.selectedConversationId, {
                       silent: false,
                       reason: "manual",
@@ -661,28 +695,26 @@ export function App() {
                   announceStatus(nextWs ? `Workspace set to ${nextWs}` : "Workspace set to Auto");
                 }}
               />
-              <div className="attach-controls">
-                {canAttachModelContext && current?.hasUsageData && (
-                  <>
-                    {isAttached && (
-                      <Button
-                        id="clear-context-btn"
-                        variant="quiet"
-                        onClick={() => void handleClearAttachedContext()}
-                      >
-                        Clear
-                      </Button>
-                    )}
+              {canAttachModelContext && current?.hasUsageData && (
+                <div className="attach-controls">
+                  {isAttached && (
                     <Button
-                      id="attach-context-btn"
-                      className={cn(isAttached && "is-attached")}
-                      onClick={() => void handleAttachContext()}
+                      id="clear-context-btn"
+                      variant="quiet"
+                      onClick={() => void handleClearAttachedContext()}
                     >
-                      {isAttached ? "Attached" : "Attach context"}
+                      Clear
                     </Button>
-                  </>
-                )}
-              </div>
+                  )}
+                  <Button
+                    id="attach-context-btn"
+                    className={cn(isAttached && "is-attached")}
+                    onClick={() => void handleAttachContext()}
+                  >
+                    {isAttached ? "Attached" : "Attach context"}
+                  </Button>
+                </div>
+              )}
             </div>
           </header>
 
@@ -786,7 +818,7 @@ export function App() {
             isDrawerOpen={isDrawerOpen}
             onToggleDrawer={handleToggleDrawer}
             onOpenFile={(uri) => void handleOpenFile(uri)}
-            onScrubActiveChange={setIsScrubbing}
+            onScrubActiveChange={handleScrubActiveChange}
           />
         </div>
       </section>

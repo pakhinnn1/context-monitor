@@ -53,13 +53,15 @@ function DrawerSection({
       open={open}
       onOpenChange={onOpenChange}
     >
-      <CollapsibleTrigger>
-        <ChevronDown className="drawer-chevron" aria-hidden="true" />
-        <span>{title}</span>
-        <span className="drawer-count" data-slot={countSlot}>
-          {countLabel}
-        </span>
-      </CollapsibleTrigger>
+      <h2 className="drawer-heading">
+        <CollapsibleTrigger>
+          <ChevronDown className="drawer-chevron" aria-hidden="true" />
+          <span>{title}</span>
+          <span className="drawer-count" data-slot={countSlot}>
+            {countLabel}
+          </span>
+        </CollapsibleTrigger>
+      </h2>
       <CollapsibleContent>
         <div className={cn("drawer-body", flushBody && "drawer-body-flush")}>{children}</div>
       </CollapsibleContent>
@@ -79,9 +81,9 @@ function McpGroup({
   if (servers.length === 0) return null;
   return (
     <div className="drawer-group">
-      <h2 className={cn("drawer-subhead", active && "drawer-subhead-active")}>
+      <h3 className={cn("drawer-subhead", active && "drawer-subhead-active")}>
         {heading} ({servers.length})
-      </h2>
+      </h3>
       <ul className="sub-list" role="list">
         {servers.map((srv) => {
           const totalEst = formatTokens(srv.estSchemaTokens + srv.estInstructionTokens);

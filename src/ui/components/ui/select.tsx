@@ -64,7 +64,7 @@ export function SelectItem({
     <BaseSelect.Item className={cn("cm-select-item", className)} {...props}>
       <BaseSelect.ItemText>{children}</BaseSelect.ItemText>
       <BaseSelect.ItemIndicator>
-        <Check className="size-3.5 shrink-0" aria-hidden="true" />
+        <Check className="cm-select-check" aria-hidden="true" />
       </BaseSelect.ItemIndicator>
     </BaseSelect.Item>
   );

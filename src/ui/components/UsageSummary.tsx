@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { ConversationDetail, LocalInventory } from "../../contracts.ts";
 import { FREE_CELL_KEY, buildContextGridModel } from "../contextGrid.ts";
 import { formatExactNumber, formatPercent, formatTokens } from "../format.ts";
@@ -35,6 +35,8 @@ function MetricRow({
   isHighlighted = false,
   onHighlight,
 }: MetricRowProps) {
+  const pointerDownRef = useRef<{ wasHighlighted: boolean } | null>(null);
+
   return (
     <li
       className={cn("row", isHighlighted && "is-highlighted")}
@@ -53,6 +55,7 @@ function MetricRow({
         if (segId) onHighlight?.(segId);
       }}
       onBlur={(e) => {
+        pointerDownRef.current = null;
         if (segId && !e.currentTarget.contains(e.relatedTarget)) {
           onHighlight?.(null);
         }
@@ -69,6 +72,25 @@ function MetricRow({
               {tipText}
             </TooltipContent>
           </Tooltip>
+        ) : segId ? (
+          <button
+            type="button"
+            className="tip-trigger row-label-btn"
+            aria-pressed={isHighlighted}
+            onPointerDown={() => {
+              pointerDownRef.current = { wasHighlighted: isHighlighted };
+            }}
+            onPointerCancel={() => {
+              pointerDownRef.current = null;
+            }}
+            onClick={() => {
+              const wasHighlighted = pointerDownRef.current?.wasHighlighted ?? isHighlighted;
+              pointerDownRef.current = null;
+              onHighlight?.(wasHighlighted ? null : segId);
+            }}
+          >
+            <span className="row-label">{label}</span>
+          </button>
         ) : (
           <span className="row-label">{label}</span>
         )}
