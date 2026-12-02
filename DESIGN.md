@@ -16,7 +16,7 @@ colors:
   subtle-dark: "#9494a0"
   border-light: "rgba(24, 24, 27, 0.14)"
   border-dark: "rgba(244, 244, 245, 0.14)"
-  control-border-light: "rgba(24, 24, 27, 0.42)"
+  control-border-light: "rgba(24, 24, 27, 0.48)"
   control-border-dark: "rgba(244, 244, 245, 0.38)"
   track-light: "#e4e4e7"
   track-dark: "#2b2b30"
@@ -180,7 +180,7 @@ Theme resolution follows a four-layer cascade:
 | `--cm-muted` | `#4a4a54` | `#b4b4bd` | Secondary labels, inactive drawer triggers, fraction text |
 | `--cm-subtle` | `#585862` | `#9494a0` | Tertiary metadata, axis ticks, counts, legends |
 | `--cm-border` | `rgba(24, 24, 27, 0.14)` | `rgba(244, 244, 245, 0.14)` | Hairline structural borders on cards, popups, tooltips |
-| `--cm-control-border` | `rgba(24, 24, 27, 0.42)` | `rgba(244, 244, 245, 0.38)` | Interactive control outlines (`>= 3:1` vs background and surface) |
+| `--cm-control-border` | `rgba(24, 24, 27, 0.48)` | `rgba(244, 244, 245, 0.38)` | Interactive control outlines (`>= 3:1` vs background and surface) |
 | `--cm-track` | `#e4e4e7` | `#2b2b30` | Top-tool progress bar track |
 | `--cm-free-swatch` | `#d4d4d8` | `#2c2c31` | Free-space category swatch in breakdown list |
 | `--cm-cell-empty` | `#ebedf0` | `#23242a` | Unused cells in the 20x5 capacity grid |
@@ -272,7 +272,7 @@ Context Monitor renders inside `.shell-host` > `.shell` > `section.inspector` (`
 
 Context Monitor uses **flat tonal layering** at rest: the page canvas (`--cm-bg`), recessed secondary surfaces (`--cm-surface`), and `1px` `--cm-border` hairlines establish hierarchy without drop shadows. Elevation is reserved strictly for floating overlays and active telemetry scrub states.
 
-- **Overlay Shadows:** Floating Base UI portals (`.cm-select-popup` and `.tip-popover`) apply light/dark theme-aware shadow tokens `--cm-shadow-popup` and `--cm-shadow-tooltip`.
+- **Overlay Shadows:** Floating Base UI portals apply light/dark theme-aware shadow tokens: `--cm-shadow-popup` (`0 8px 24px rgba(0, 0, 0, 0.14)` light / `0 8px 24px rgba(0, 0, 0, 0.45)` dark) on `.cm-select-popup`, and `--cm-shadow-tooltip` (`0 6px 20px rgba(0, 0, 0, 0.18)` light / `0 6px 20px rgba(0, 0, 0, 0.48)` dark) on `.tip-popover`.
 - **Active Scrub Halo:** `.traj-active-dot[data-active="true"]` adds a `0 0 0 3px` halo computed dynamically via `color-mix(in srgb, var(--seg-blue) 22%, transparent)`.
 - **Focus Ring:** `:where(button, select, input, summary, a, [tabindex]):focus-visible` and `.traj-plot:focus-visible` render `outline: 2px solid var(--color-ring)` (`var(--color-ring-primary, CanvasText)`), offset `2px` (`3px` on `.traj-plot`).
 
