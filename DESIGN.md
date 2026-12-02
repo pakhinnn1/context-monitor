@@ -141,6 +141,7 @@ Context Monitor operates in **Operate** mode inside Antigravity Desktop's compac
 Every surface favors calm neutral density, exact tabular alignment, and strict visual honesty over decorative ornament. Interactive telemetry plots and breakdown rows cross-highlight on hover, click, or keyboard traversal while keeping exact transcript counters clearly separated from local estimates.
 
 **Key Characteristics & Product Principles (from `PRODUCT.md`):**
+
 - **Separate fact from estimate:** Exact transcript counters (active prompt tokens, cache split, output tokens, checkpoints) and local estimates (category splits, tool attribution, MCP/rule/artifact footprints) stay visually and verbally distinct at all times.
 - **Design for five-second triage:** Hero capacity percentage, 100-square capacity grid, and category rows sit above progressive-disclosure drawers.
 - **Stay local and non-invasive:** Read local Antigravity state offline with zero external network requests, mutate no host configuration, and store user preferences only in plugin-private storage.
@@ -162,6 +163,7 @@ Every CSS color assignment checks Antigravity host style variables first and fal
 - **Focus Ring:** `var(--color-ring-primary, CanvasText)`
 
 Theme resolution follows a four-layer cascade:
+
 1. `:root` initializes `color-scheme: light dark` and defaults active tokens to light values.
 2. `@media (prefers-color-scheme: dark)` switches active tokens to dark values when the host has not forced a theme.
 3. `@supports (color: light-dark(white, black))` binds dynamic `light-dark()` pairs across `--cm-*` and `--seg-*`.
@@ -171,26 +173,26 @@ Theme resolution follows a four-layer cascade:
 
 ### Neutral & Structural Tokens (`--cm-*`)
 
-| Token | Light | Dark | Role |
-| --- | --- | --- | --- |
-| `--cm-bg` | `#ffffff` | `#141416` | Page background and popup surface |
-| `--cm-surface` | `#f4f4f6` | `#1d1d21` | Card containers, pill buttons, select triggers |
-| `--cm-surface-hover` | `#ebebf0` | `#26262c` | Highlighted `.cm-select-item[data-highlighted]` surface |
-| `--cm-text` | `#18181b` | `#f4f4f5` | Primary telemetry values, headings, active labels |
-| `--cm-muted` | `#4a4a54` | `#b4b4bd` | Secondary labels, inactive drawer triggers, fraction text |
-| `--cm-subtle` | `#585862` | `#9494a0` | Tertiary metadata, axis ticks, counts, legends |
-| `--cm-border` | `rgba(24, 24, 27, 0.14)` | `rgba(244, 244, 245, 0.14)` | Hairline structural borders on cards, popups, tooltips |
-| `--cm-control-border` | `rgba(24, 24, 27, 0.48)` | `rgba(244, 244, 245, 0.38)` | Interactive control outlines (`>= 3:1` vs background and surface) |
-| `--cm-track` | `#e4e4e7` | `#2b2b30` | Top-tool progress bar track |
-| `--cm-free-swatch` | `#d4d4d8` | `#2c2c31` | Free-space category swatch in breakdown list |
-| `--cm-cell-empty` | `#ebedf0` | `#23242a` | Unused cells in the 20x5 capacity grid |
-| `--cm-cell-outline` | `rgba(27, 31, 35, 0.08)` | `rgba(255, 255, 255, 0.07)` | Inset cell border inside `.commit-grid` |
-| `--cm-row-hover` | `rgba(24, 24, 27, 0.045)` | `rgba(244, 244, 245, 0.06)` | Cross-highlighted `.row.is-highlighted` background |
-| `--cm-selection-bg` | `rgba(59, 130, 246, 0.18)` | `rgba(96, 165, 250, 0.26)` | Text selection highlight |
-| `--cm-tooltip-bg` | `#18181b` | `#232329` | Inverted tooltip popover background |
-| `--cm-tooltip-text` | `#fafafa` | `#f4f4f5` | Tooltip body copy |
-| `--cm-skeleton` | `#e8e8ec` | `#25252b` | Static boot and inline skeleton blocks |
-| `--cm-scrollbar-thumb` | `#6e6e78` | `#7c7c88` | Thin scrollbar thumb (`--cm-scrollbar-track: transparent`) |
+| Token                  | Light                      | Dark                        | Role                                                              |
+| ---------------------- | -------------------------- | --------------------------- | ----------------------------------------------------------------- |
+| `--cm-bg`              | `#ffffff`                  | `#141416`                   | Page background and popup surface                                 |
+| `--cm-surface`         | `#f4f4f6`                  | `#1d1d21`                   | Card containers, pill buttons, select triggers                    |
+| `--cm-surface-hover`   | `#ebebf0`                  | `#26262c`                   | Highlighted `.cm-select-item[data-highlighted]` surface           |
+| `--cm-text`            | `#18181b`                  | `#f4f4f5`                   | Primary telemetry values, headings, active labels                 |
+| `--cm-muted`           | `#4a4a54`                  | `#b4b4bd`                   | Secondary labels, inactive drawer triggers, fraction text         |
+| `--cm-subtle`          | `#585862`                  | `#9494a0`                   | Tertiary metadata, axis ticks, counts, legends                    |
+| `--cm-border`          | `rgba(24, 24, 27, 0.14)`   | `rgba(244, 244, 245, 0.14)` | Hairline structural borders on cards, popups, tooltips            |
+| `--cm-control-border`  | `rgba(24, 24, 27, 0.48)`   | `rgba(244, 244, 245, 0.38)` | Interactive control outlines (`>= 3:1` vs background and surface) |
+| `--cm-track`           | `#e4e4e7`                  | `#2b2b30`                   | Top-tool progress bar track                                       |
+| `--cm-free-swatch`     | `#d4d4d8`                  | `#2c2c31`                   | Free-space category swatch in breakdown list                      |
+| `--cm-cell-empty`      | `#ebedf0`                  | `#23242a`                   | Unused cells in the 20x5 capacity grid                            |
+| `--cm-cell-outline`    | `rgba(27, 31, 35, 0.08)`   | `rgba(255, 255, 255, 0.07)` | Inset cell border inside `.commit-grid`                           |
+| `--cm-row-hover`       | `rgba(24, 24, 27, 0.045)`  | `rgba(244, 244, 245, 0.06)` | Cross-highlighted `.row.is-highlighted` background                |
+| `--cm-selection-bg`    | `rgba(59, 130, 246, 0.18)` | `rgba(96, 165, 250, 0.26)`  | Text selection highlight                                          |
+| `--cm-tooltip-bg`      | `#18181b`                  | `#232329`                   | Inverted tooltip popover background                               |
+| `--cm-tooltip-text`    | `#fafafa`                  | `#f4f4f5`                   | Tooltip body copy                                                 |
+| `--cm-skeleton`        | `#e8e8ec`                  | `#25252b`                   | Static boot and inline skeleton blocks                            |
+| `--cm-scrollbar-thumb` | `#6e6e78`                  | `#7c7c88`                   | Thin scrollbar thumb (`--cm-scrollbar-track: transparent`)        |
 
 ### Semantic Status Tokens
 
@@ -202,15 +204,15 @@ Theme resolution follows a four-layer cascade:
 
 Every `--seg-*` token ships as a light/dark pair verified to exceed WCAG 2.1 AA `3:1` non-text contrast against both `--cm-bg` and `--cm-surface` in its theme:
 
-| Token | Light | Dark | Telemetry Role |
-| --- | --- | --- | --- |
-| `--seg-blue` | `#2563eb` | `#3b82f6` | System / base prompt segment and trajectory active line |
-| `--seg-orange` | `#c2410c` | `#ea580c` | Tool calls / top-tool progress bars |
-| `--seg-green` | `#047857` | `#10b981` | Prompt cache area (`0.16` fill opacity) and cache dots |
-| `--seg-amber` | `#b45309` | `#f59e0b` | Warning threshold dashed line and compaction peak diamonds |
+| Token          | Light     | Dark      | Telemetry Role                                               |
+| -------------- | --------- | --------- | ------------------------------------------------------------ |
+| `--seg-blue`   | `#2563eb` | `#3b82f6` | System / base prompt segment and trajectory active line      |
+| `--seg-orange` | `#c2410c` | `#ea580c` | Tool calls / top-tool progress bars                          |
+| `--seg-green`  | `#047857` | `#10b981` | Prompt cache area (`0.16` fill opacity) and cache dots       |
+| `--seg-amber`  | `#b45309` | `#f59e0b` | Warning threshold dashed line and compaction peak diamonds   |
 | `--seg-violet` | `#7c3aed` | `#8b5cf6` | Compaction checkpoint vertical markers and peak/base strokes |
-| `--seg-slate` | `#64748b` | `#9ca3af` | Secondary context segment |
-| `--seg-muted` | `#52525b` | `#8e8e98` | Secondary estimated/cache swatch indicators |
+| `--seg-slate`  | `#64748b` | `#9ca3af` | Secondary context segment                                    |
+| `--seg-muted`  | `#52525b` | `#8e8e98` | Secondary estimated/cache swatch indicators                  |
 
 ### Named Rules
 
@@ -225,13 +227,13 @@ Every `--seg-*` token ships as a light/dark pair verified to exceed WCAG 2.1 AA 
 
 ### Scale & Hierarchy
 
-| Token | Size (`rem`) | Role & Treatment |
-| --- | --- | --- |
-| `--text-hero` | `1.375rem` | `.usage-percent` headline (`600`, `line-height: 1.2`, `letter-spacing: -0.025em`, `tabular-nums`) |
-| `--text-title` | `0.9375rem` | `h1.title` ("Context", `600`, `letter-spacing: -0.015em`) |
-| `--text-base` | `0.8125rem` | Document body (`line-height: 1.45`), `.header-thread-title` (`500`), `.usage-fraction`, `.row`, `.drawer-summary`, `.empty-state` |
-| `--text-sm` | `0.75rem` | `.pill-btn` (`500`), `.cm-select-trigger`, `.cm-select-item`, `.thread-meta`, `.tip-popover`, `.drawer-subhead` (`600`), `.sub-row`, `.tool-row-top`, `.traj-readout`, `.kv-grid`, `.error-banner` |
-| `--text-xs` | `0.6875rem` | `.badge` (`500`), `.ws-source`, `.toggle-chip`, `.commit-grid-axis`, `.commit-grid-footer`, `.ws-active-note`, `.traj-y-axis`, `.traj-x-axis`, `.traj-threshold-lbl`, `.traj-legend`, `.traj-caption`, `.traj-empty`, `.traj-single` |
+| Token          | Size (`rem`) | Role & Treatment                                                                                                                                                                                                                     |
+| -------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--text-hero`  | `1.375rem`   | `.usage-percent` headline (`600`, `line-height: 1.2`, `letter-spacing: -0.025em`, `tabular-nums`)                                                                                                                                    |
+| `--text-title` | `0.9375rem`  | `h1.title` ("Context", `600`, `letter-spacing: -0.015em`)                                                                                                                                                                            |
+| `--text-base`  | `0.8125rem`  | Document body (`line-height: 1.45`), `.header-thread-title` (`500`), `.usage-fraction`, `.row`, `.drawer-summary`, `.empty-state`                                                                                                    |
+| `--text-sm`    | `0.75rem`    | `.pill-btn` (`500`), `.cm-select-trigger`, `.cm-select-item`, `.thread-meta`, `.tip-popover`, `.drawer-subhead` (`600`), `.sub-row`, `.tool-row-top`, `.traj-readout`, `.kv-grid`, `.error-banner`                                   |
+| `--text-xs`    | `0.6875rem`  | `.badge` (`500`), `.ws-source`, `.toggle-chip`, `.commit-grid-axis`, `.commit-grid-footer`, `.ws-active-note`, `.traj-y-axis`, `.traj-x-axis`, `.traj-threshold-lbl`, `.traj-legend`, `.traj-caption`, `.traj-empty`, `.traj-single` |
 
 ### Heading Hierarchy
 
@@ -255,12 +257,12 @@ Context Monitor renders inside `.shell-host` > `.shell` > `section.inspector` (`
 
 #### Container Queries (`@container cm-inspector`)
 
-| Condition | Layout Adaptation |
-| --- | --- |
-| `max-width: 340px` | `.header-toolbar` wraps cleanly (`flex-wrap: wrap`) so `.ws-picker` keeps usable width; `.ws-source` clamps to `max-width: 56px` with ellipsis truncation. |
-| `max-width: 439px` | `.cm-select-trigger-ws` and `.skel-ws` compact from `170px` (`flex: 0 1 170px`) to `136px` (`flex: 0 1 136px`). |
-| `min-width: 440px` | `.traj-readout` reduces reserved height from 3 lines (`calc(1.4em * 3)`) to 2 lines (`calc(1.4em * 2)`); `.skel-traj-caption` reduces from 2 lines to 1 line. |
-| `min-width: 520px` | `.traj-plot` increases height from `116px` to `156px` for easier turn scrubbing. |
+| Condition          | Layout Adaptation                                                                                                                                                                            |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `max-width: 340px` | `.header-toolbar` wraps cleanly (`flex-wrap: wrap`) so `.ws-picker` keeps usable width; `.ws-source` clamps to `max-width: 56px` with ellipsis truncation.                                   |
+| `max-width: 439px` | `.cm-select-trigger-ws` and `.skel-ws` compact from `170px` (`flex: 0 1 170px`) to `136px` (`flex: 0 1 136px`).                                                                              |
+| `min-width: 440px` | `.traj-readout` reduces reserved height from 3 lines (`calc(1.4em * 3)`) to 2 lines (`calc(1.4em * 2)`); `.skel-traj-caption` reduces from 2 lines to 1 line.                                |
+| `min-width: 520px` | `.traj-plot` increases height from `116px` to `156px` for easier turn scrubbing.                                                                                                             |
 | `min-width: 680px` | `.inspector-inner` widens to `max-width: 720px`; `.detail-pair` switches from 1 column to 2 columns (`grid-template-columns: repeat(2, minmax(0, 1fr))`, `gap: 10px`, `align-items: start`). |
 
 #### Pointer & Touch Media Queries
@@ -287,14 +289,14 @@ Context Monitor uses **flat tonal layering** at rest: the page canvas (`--cm-bg`
 
 Border radii scale proportionally with container size to maintain crisp instrument geometry:
 
-| Radius | CSS Targets |
-| --- | --- |
-| `2.5px` | `.commit-cell` (20x5 grid squares) and `.swatch` (`11x11px` category keys) |
-| `4px` | `.ws-source`, `.badge`, `.commit-grid`, `.skel-grid-fill`, `.traj-plot` |
-| `5px` | `.cm-select-item`, `.row`, `.drawer-summary`, `.open-file-btn`, `.skel` |
-| `6px` | `.pill-btn`, `.icon-btn`, `.cm-select-trigger`, `.toggle-chip`, `.drawer`, `.error-banner`, matching skeleton controls |
-| `7px` | `.cm-select-popup`, `.tip-popover` |
-| `8px` | `.commit-grid-card` |
+| Radius  | CSS Targets                                                                                                                                           |
+| ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `2.5px` | `.commit-cell` (20x5 grid squares) and `.swatch` (`11x11px` category keys)                                                                            |
+| `4px`   | `.ws-source`, `.badge`, `.commit-grid`, `.skel-grid-fill`, `.traj-plot`                                                                               |
+| `5px`   | `.cm-select-item`, `.row`, `.drawer-summary`, `.open-file-btn`, `.skel`                                                                               |
+| `6px`   | `.pill-btn`, `.icon-btn`, `.cm-select-trigger`, `.toggle-chip`, `.drawer`, `.error-banner`, matching skeleton controls                                |
+| `7px`   | `.cm-select-popup`, `.tip-popover`                                                                                                                    |
+| `8px`   | `.commit-grid-card`                                                                                                                                   |
 | `999px` | `.tool-bar-track`, `.tool-bar-fill`, `-webkit-scrollbar-thumb`, circular chart dots (`.traj-cp-base`, `.traj-cache-dot`, `.traj-active-dot` at `50%`) |
 
 ## Components
@@ -327,6 +329,7 @@ To guarantee zero Cumulative Layout Shift between initial HTML paint and React m
 ## Do's and Don'ts
 
 ### Do:
+
 - **Do** use `var(--color-*, var(--cm-*))` fallbacks on every host-overridable token and `var(--color-border-primary, var(--cm-control-border))` on interactive control outlines.
 - **Do** apply `font-variant-numeric: tabular-nums` on every token readout, count, percentage, axis label, and timestamp.
 - **Do** guard manual refresh triggers (`#refresh-btn` and the `'r'`/`'R'` shortcut) with `isSnapshotRefreshing` and disable App-level re-renders during chart scrubbing.
@@ -334,6 +337,7 @@ To guarantee zero Cumulative Layout Shift between initial HTML paint and React m
 - **Do** verify zero host paths, zero personal emails, and zero fabricated metrics via `npm run check:privacy`.
 
 ### Don't:
+
 - **Don't** blur exact transcript metrics with local estimates (`~bytes/4`), and never fabricate benchmarks, customer claims, or telemetry figures.
 - **Don't** hardcode `px` font sizes or raw hex/rgba shadows where `--text-*` (`rem`), `--seg-*`, or `--cm-shadow-*` tokens exist.
 - **Don't** reserve dead width on `.attach-controls` when `updateModelContext` or usage data is unavailable.
