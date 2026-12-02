@@ -265,16 +265,20 @@ export function TrajectoryChart({
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing || e.keyCode === 229) return;
             const len = coords.length;
-            const cur = scrubIdx !== null ? scrubIdx : len - 1;
-            let nextIdx: number | null = null;
-            if (e.key === "ArrowLeft") nextIdx = Math.max(0, cur - 1);
-            else if (e.key === "ArrowRight") nextIdx = Math.min(len - 1, cur + 1);
-            else if (e.key === "Home") nextIdx = 0;
-            else if (e.key === "End") nextIdx = len - 1;
-            if (nextIdx !== null) {
+            const computeNextIdx = (cur: number): number | null => {
+              const clampIndex = (idx: number) => Math.max(0, Math.min(len - 1, idx));
+              if (e.key === "ArrowLeft" || e.key === "ArrowDown") return clampIndex(cur - 1);
+              if (e.key === "ArrowRight" || e.key === "ArrowUp") return clampIndex(cur + 1);
+              if (e.key === "PageDown") return clampIndex(cur - 10);
+              if (e.key === "PageUp") return clampIndex(cur + 10);
+              if (e.key === "Home") return 0;
+              if (e.key === "End") return len - 1;
+              return null;
+            };
+            if (computeNextIdx(0) !== null) {
               e.preventDefault();
               setKeyScrubbing(true);
-              setScrubIdx(nextIdx);
+              setScrubIdx((prev) => computeNextIdx(prev !== null ? prev : len - 1));
               return;
             }
             if (e.key === "Escape" && dragPointerIdRef.current === null && isInteractiveScrubbing) {
@@ -388,7 +392,8 @@ export function TrajectoryChart({
         </div>
         <span className="sr-only" id="traj-desc">
           Active prompt tokens and cached input tokens across {points.length} sampled turns. Use
-          Left and Right arrow keys to inspect turns.
+          arrow keys or Page Up and Page Down to inspect turns, Home or End to jump, and Escape to
+          reset.
         </span>
       </div>
       <div className="traj-legend">

@@ -105,7 +105,13 @@ describe("UsageSummary + ContextGrid", () => {
     const grid = container.querySelector('[data-slot="context-grid"]') as HTMLElement;
     expect(grid).toBeTruthy();
     expect(grid.getAttribute("tabindex")).toBe("0");
+    expect(grid.getAttribute("aria-describedby")).toBe("context-grid-desc");
     expect(grid.querySelectorAll('[tabindex="0"]').length).toBe(0);
+
+    const desc = container.querySelector("#context-grid-desc") as HTMLElement;
+    expect(desc).toBeTruthy();
+    expect(desc.classList.contains("sr-only")).toBe(true);
+    expect(desc.textContent).toContain("arrow keys");
 
     const cells = grid.querySelectorAll(".commit-cell");
     expect(cells.length).toBe(100);
@@ -114,6 +120,8 @@ describe("UsageSummary + ContextGrid", () => {
     expect(grid.querySelectorAll(`[data-seg-id="${FREE_CELL_KEY}"]`).length).toBe(80);
 
     const readout = container.querySelector('[data-slot="grid-readout"]');
+    expect(readout?.getAttribute("aria-live")).toBe("polite");
+    expect(readout?.getAttribute("aria-atomic")).toBe("true");
     expect(readout?.textContent).toBe("1 square ≈ 10k · 20 of 100 used");
   });
 
@@ -241,5 +249,85 @@ describe("UsageSummary + ContextGrid", () => {
     expect(container.querySelector(".empty-state")?.textContent).toContain(
       "No planner token usage recorded",
     );
+  });
+
+  it("renders keyboard- and click-accessible button for non-tooltip category rows", async () => {
+    const current = makeCurrent({
+      segments: [
+        {
+          id: "baseline",
+          label: "System & tools",
+          tokens: 80_000,
+          percent: 8,
+          colorKey: "blue",
+          kind: "estimated",
+          detail: "",
+        },
+        {
+          id: "tool_calls",
+          label: "Tool calls",
+          tokens: 120_000,
+          percent: 12,
+          colorKey: "orange",
+          kind: "estimated",
+          detail: "Tool results",
+        },
+      ],
+    });
+
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(<UsageSummary current={current} inventory={null} />);
+    });
+
+    const baselineRow = container.querySelector('li.row[data-seg-id="baseline"]') as HTMLElement;
+    const baselineBtn = baselineRow.querySelector(
+      "button.tip-trigger.row-label-btn",
+    ) as HTMLButtonElement;
+    const toolTrigger = container.querySelector("#trigger-tip-seg-tool_calls") as HTMLElement;
+    const grid = container.querySelector('[data-slot="context-grid"]') as HTMLElement;
+    const readout = container.querySelector('[data-slot="grid-readout"]') as HTMLElement;
+
+    expect(baselineBtn).toBeTruthy();
+    expect(baselineBtn.type).toBe("button");
+    expect(baselineBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(baselineRow.querySelector("#trigger-tip-seg-baseline")).toBeNull();
+    expect(toolTrigger).toBeTruthy();
+
+    // Focus/blur highlights and clears via the button
+    await act(async () => {
+      baselineBtn.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    });
+    expect(baselineRow.classList.contains("is-highlighted")).toBe(true);
+    expect(baselineBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(grid.getAttribute("data-has-highlight")).toBe("true");
+    expect(readout.textContent).toBe("System & tools · 80k (8.0%) · 8 squares");
+
+    await act(async () => {
+      baselineBtn.dispatchEvent(
+        new FocusEvent("focusout", { bubbles: true, relatedTarget: document.body }),
+      );
+    });
+    expect(baselineRow.classList.contains("is-highlighted")).toBe(false);
+    expect(baselineBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(grid.getAttribute("data-has-highlight")).toBe("false");
+
+    // Touch/pointer tap (pointerdown -> focusin -> click) activates on first tap and toggles off on second tap
+    await act(async () => {
+      baselineBtn.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+      baselineBtn.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+      baselineBtn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(baselineRow.classList.contains("is-highlighted")).toBe(true);
+    expect(baselineBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(readout.textContent).toBe("System & tools · 80k (8.0%) · 8 squares");
+
+    await act(async () => {
+      baselineBtn.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+      baselineBtn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(baselineRow.classList.contains("is-highlighted")).toBe(false);
+    expect(baselineBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(grid.getAttribute("data-has-highlight")).toBe("false");
   });
 });
