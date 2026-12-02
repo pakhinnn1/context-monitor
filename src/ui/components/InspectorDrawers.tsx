@@ -19,6 +19,7 @@ import { TrajectoryChart } from "./TrajectoryChart.tsx";
 import { Badge } from "./ui/badge.tsx";
 import { Button } from "./ui/button.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./ui/collapsible.tsx";
+import { Skeleton } from "./ui/skeleton.tsx";
 
 export type DrawerId = "trajectory" | "top-tools" | "artifacts" | "mcp" | "rules" | "exact";
 
@@ -161,7 +162,34 @@ export function InspectorDrawers({
               onScrubActiveChange={onScrubActiveChange}
             />
           ) : (
-            <div className="traj-empty">Loading trajectory…</div>
+            <div className="traj-wrap" role="status" aria-label="Loading trajectory">
+              <div className="traj-readout" aria-hidden="true">
+                <Skeleton className="skel-traj-readout" />
+              </div>
+              <div className="traj-chart" aria-hidden="true">
+                <div className="traj-y-axis">
+                  <span className="traj-y-label">1M</span>
+                  <span className="traj-y-label">500k</span>
+                  <span className="traj-y-label">0</span>
+                </div>
+                <div className="traj-plot">
+                  <Skeleton className="skel-traj-plot" />
+                </div>
+                <div className="traj-x-axis">
+                  <Skeleton className="skel-traj-x" />
+                  <Skeleton className="skel-traj-x" />
+                </div>
+              </div>
+              <div className="traj-legend" aria-hidden="true">
+                <Skeleton className="skel-traj-legend" />
+              </div>
+              {((exact?.turnCount ?? 0) > 120 || (exact?.checkpointCount ?? 0) > 0) && (
+                <p className="traj-caption" aria-hidden="true">
+                  <Skeleton className="skel-traj-caption" />
+                </p>
+              )}
+              <span className="sr-only">Loading trajectory…</span>
+            </div>
           )}
         </DrawerSection>
       )}
@@ -178,7 +206,20 @@ export function InspectorDrawers({
               onOpenChange={(open) => onToggleDrawer("top-tools", open)}
             >
               {!current.topTools ? (
-                <div className="sub-empty">Loading tool attribution…</div>
+                <div role="status" aria-label="Loading tool attribution">
+                  <ul className="tool-list" aria-hidden="true">
+                    {[0, 1, 2].map((idx) => (
+                      <li className="tool-row" key={idx}>
+                        <div className="tool-row-top">
+                          <Skeleton className="skel-tool-name" />
+                          <Skeleton className="skel-tool-meta" />
+                        </div>
+                        <Skeleton className="skel-tool-bar" />
+                      </li>
+                    ))}
+                  </ul>
+                  <span className="sr-only">Loading tool attribution…</span>
+                </div>
               ) : topTools.length === 0 ? (
                 <div className="sub-empty">
                   No post-anchor tool calls attributed in this window.
@@ -227,7 +268,17 @@ export function InspectorDrawers({
               onOpenChange={(open) => onToggleDrawer("artifacts", open)}
             >
               {!artifacts ? (
-                <div className="sub-empty">Loading artifacts…</div>
+                <div role="status" aria-label="Loading artifacts">
+                  <ul className="sub-list" aria-hidden="true">
+                    {[0, 1].map((idx) => (
+                      <li className="sub-row" key={idx}>
+                        <Skeleton className="skel-sub-name" />
+                        <Skeleton className="skel-sub-meta" />
+                      </li>
+                    ))}
+                  </ul>
+                  <span className="sr-only">Loading artifacts…</span>
+                </div>
               ) : artifacts.items.length === 0 ? (
                 <div className="sub-empty">No markdown artifacts found for this thread.</div>
               ) : (

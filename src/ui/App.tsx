@@ -582,15 +582,49 @@ export function App() {
       <section className="inspector" id="inspector">
         <div className="inspector-inner">
           <header className="header">
-            <div className="header-left">
-              <h1 className="title">Context</h1>
-              {current?.title && (
-                <span className="header-thread-title" title={current.title}>
-                  {current.title}
-                </span>
-              )}
+            <div className="header-top">
+              <div className="header-left">
+                <h1 className="title">Context</h1>
+                {current?.title && (
+                  <span className="header-thread-title" title={current.title}>
+                    {current.title}
+                  </span>
+                )}
+              </div>
+              <div className="header-icon-actions">
+                <Tooltip>
+                  <TooltipTrigger
+                    id="info-btn"
+                    className="icon-btn icon-btn-quiet"
+                    aria-label="About exact and estimated metrics"
+                  >
+                    <Info aria-hidden="true" />
+                  </TooltipTrigger>
+                  <TooltipContent id="tip-methodology" align="end">
+                    Total active tokens, cache split, output tokens, and checkpoints are exact from
+                    local transcript.jsonl. Category splits, tool attribution, and MCP/rule/artifact
+                    footprints are local estimates.
+                  </TooltipContent>
+                </Tooltip>
+                <Button
+                  id="refresh-btn"
+                  variant="icon"
+                  className={cn(isRefreshing && "spinning", refreshedFeedback && "refreshed")}
+                  aria-label="Refresh context metrics"
+                  title="Refresh (r)"
+                  aria-disabled={isRefreshing ? "true" : undefined}
+                  onClick={() => {
+                    void refreshSnapshot(snapStateRef.current.context.selectedConversationId, {
+                      silent: false,
+                      reason: "manual",
+                    });
+                  }}
+                >
+                  <RefreshCw aria-hidden="true" />
+                </Button>
+              </div>
             </div>
-            <div className="header-actions">
+            <div className="header-toolbar header-actions">
               <WorkspacePicker
                 inventory={inventory}
                 selectedWorkspacePath={
@@ -627,56 +661,28 @@ export function App() {
                   announceStatus(nextWs ? `Workspace set to ${nextWs}` : "Workspace set to Auto");
                 }}
               />
-              {canAttachModelContext && current?.hasUsageData && (
-                <>
-                  <Button
-                    id="attach-context-btn"
-                    className={cn(isAttached && "is-attached")}
-                    onClick={() => void handleAttachContext()}
-                  >
-                    {isAttached ? "Attached" : "Attach context"}
-                  </Button>
-                  {isAttached && (
+              <div className="attach-controls">
+                {canAttachModelContext && current?.hasUsageData && (
+                  <>
+                    {isAttached && (
+                      <Button
+                        id="clear-context-btn"
+                        variant="quiet"
+                        onClick={() => void handleClearAttachedContext()}
+                      >
+                        Clear
+                      </Button>
+                    )}
                     <Button
-                      id="clear-context-btn"
-                      variant="quiet"
-                      onClick={() => void handleClearAttachedContext()}
+                      id="attach-context-btn"
+                      className={cn(isAttached && "is-attached")}
+                      onClick={() => void handleAttachContext()}
                     >
-                      Clear
+                      {isAttached ? "Attached" : "Attach context"}
                     </Button>
-                  )}
-                </>
-              )}
-              <Tooltip>
-                <TooltipTrigger
-                  id="info-btn"
-                  className="icon-btn icon-btn-quiet"
-                  aria-label="About exact and estimated metrics"
-                >
-                  <Info aria-hidden="true" />
-                </TooltipTrigger>
-                <TooltipContent id="tip-methodology" align="end">
-                  Total active tokens, cache split, output tokens, and checkpoints are exact from
-                  local transcript.jsonl. Category splits, tool attribution, and MCP/rule/artifact
-                  footprints are local estimates.
-                </TooltipContent>
-              </Tooltip>
-              <Button
-                id="refresh-btn"
-                variant="icon"
-                className={cn(isRefreshing && "spinning", refreshedFeedback && "refreshed")}
-                aria-label="Refresh context metrics"
-                title="Refresh (r)"
-                aria-disabled={isRefreshing ? "true" : undefined}
-                onClick={() => {
-                  void refreshSnapshot(snapStateRef.current.context.selectedConversationId, {
-                    silent: false,
-                    reason: "manual",
-                  });
-                }}
-              >
-                <RefreshCw aria-hidden="true" />
-              </Button>
+                  </>
+                )}
+              </div>
             </div>
           </header>
 
@@ -758,7 +764,7 @@ export function App() {
                 </span>
               )}
               {model?.windowSource && (
-                <span className="meta-source" data-slot="meta-source">
+                <span className="meta-source" data-slot="meta-source" title={model.windowSource}>
                   {model.windowSource}
                 </span>
               )}
