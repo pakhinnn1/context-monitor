@@ -339,9 +339,12 @@
     background: var(--color-background);
     color: var(--color-foreground);
     font-family: var(--font-sans, var(--cm-font-sans));
-    font-size: var(--text-base);
     line-height: 1.45;
     -webkit-font-smoothing: antialiased;
+  }
+
+  body {
+    font-size: var(--text-base);
   }
 
   :where(button, select, input, summary, a, [tabindex]):focus-visible {
